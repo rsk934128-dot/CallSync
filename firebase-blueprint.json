@@ -1,0 +1,77 @@
+{
+  "entities": {
+    "UserConfig": {
+      "title": "UserConfig",
+      "description": "User profile and website webhook sync configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "email": { "type": "string", "description": "User email address." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "webhookUrl": { "type": "string", "description": "Target HTTPS website endpoint URL for uploading recordings." },
+        "webhookAuthToken": { "type": "string", "description": "Optional Bearer token or API key header for webhook requests." },
+        "autoRecordCalls": { "type": "boolean", "description": "Whether incoming/outgoing calls are recorded automatically." },
+        "autoUploadToWebsite": { "type": "boolean", "description": "Whether completed recordings are automatically sent to the website." },
+        "audioQuality": { "type": "string", "enum": ["STANDARD", "HIGH"], "description": "Audio encoding bitrate preset." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when config was created (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when config was updated (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "webhookUrl", "autoRecordCalls", "autoUploadToWebsite", "audioQuality", "createdAt", "updatedAt"]
+    },
+    "CallRecording": {
+      "title": "CallRecording",
+      "description": "Metadata and website sync state for a recorded phone call or voice memo.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "phoneNumber": { "type": "string", "description": "Phone number or call label." },
+        "contactName": { "type": "string", "description": "Contact name or custom title." },
+        "callDirection": { "type": "string", "enum": ["OUTGOING", "INCOMING", "MANUAL"], "description": "Call direction or manual recording." },
+        "durationSeconds": { "type": "integer", "description": "Duration of the recording in seconds." },
+        "fileSizeBytes": { "type": "integer", "description": "Size of the local M4A audio file in bytes." },
+        "localFilePath": { "type": "string", "description": "Device file path of the recorded audio." },
+        "fileName": { "type": "string", "description": "Audio file name." },
+        "notes": { "type": "string", "description": "Optional user notes for this recording." },
+        "uploadStatus": { "type": "string", "enum": ["PENDING", "UPLOADING", "UPLOADED", "FAILED"], "description": "Website upload sync status." },
+        "webhookEndpoint": { "type": "string", "description": "Website URL where the recording was sent." },
+        "httpResponseCode": { "type": "integer", "description": "HTTP response code from the website endpoint (0 if not sent)." },
+        "serverResponse": { "type": "string", "description": "Response body snippet or error message from website." },
+        "uploadedAtEpochMs": { "type": "integer", "description": "Epoch milliseconds when uploaded to website (0 if not uploaded)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "phoneNumber", "contactName", "callDirection", "durationSeconds", "fileSizeBytes", "localFilePath", "fileName", "notes", "uploadStatus", "webhookEndpoint", "httpResponseCode", "serverResponse", "uploadedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "WebhookLog": {
+      "title": "WebhookLog",
+      "description": "Audit log entry for each website webhook upload or connection test.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "recordingId": { "type": "string", "description": "Associated CallRecording ID or TEST_PING." },
+        "fileName": { "type": "string", "description": "Uploaded file name." },
+        "targetUrl": { "type": "string", "description": "Target website URL." },
+        "httpStatus": { "type": "integer", "description": "HTTP status code returned by the website." },
+        "success": { "type": "boolean", "description": "Whether the upload succeeded (2xx)." },
+        "responseMessage": { "type": "string", "description": "Server response or error details." },
+        "durationMs": { "type": "integer", "description": "Request round-trip duration in milliseconds." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "recordingId", "fileName", "targetUrl", "httpStatus", "success", "responseMessage", "durationMs", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserConfig" },
+      "description": "Per-user profile and website webhook sync settings."
+    },
+    "/users/{userId}/recordings/{recordingId}": {
+      "schema": { "$ref": "#/entities/CallRecording" },
+      "description": "Call recordings metadata and website upload status scoped to the owner user."
+    },
+    "/users/{userId}/upload_logs/{logId}": {
+      "schema": { "$ref": "#/entities/WebhookLog" },
+      "description": "Webhook upload attempt logs scoped to the owner user."
+    }
+  }
+}

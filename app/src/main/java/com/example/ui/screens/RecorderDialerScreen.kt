@@ -1,0 +1,589 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.CallRecording
+import com.example.model.UploadStatus
+import com.example.model.UserConfig
+import com.example.recording.LiveRecorderState
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CoralContainer
+import com.example.ui.theme.CoralError
+import com.example.ui.theme.CyanSecondary
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.MidnightNavy
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateCard
+import com.example.ui.theme.SlateElevated
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.sin
+
+@Composable
+fun RecorderDialerScreen(
+  liveState: LiveRecorderState,
+  userConfig: UserConfig?,
+  recordings: List<CallRecording>,
+  permissionsGranted: Boolean,
+  onRequestPermissions: () -> Unit,
+  onToggleAutoRecord: (Boolean) -> Unit,
+  onStartRecording: (phoneNumber: String, contactName: String) -> Unit,
+  onStopRecording: () -> Unit,
+  onDialCall: (phoneNumber: String, contactName: String) -> Unit,
+  onOpenWebhookTab: () -> Unit,
+) {
+  var phoneNumber by remember { mutableStateOf("") }
+  var contactName by remember { mutableStateOf("") }
+
+  val totalCount = recordings.size
+  val uploadedCount =
+    remember(recordings) {
+      recordings.count { UploadStatus.safeValueOf(it.uploadStatus) == UploadStatus.UPLOADED }
+    }
+  val pendingCount =
+    remember(recordings) {
+      recordings.count {
+        val st = UploadStatus.safeValueOf(it.uploadStatus)
+        st == UploadStatus.PENDING || st == UploadStatus.FAILED
+      }
+    }
+  val webhookConfigured = !userConfig?.webhookUrl.isNullOrBlank()
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
+  ) {
+    // 1. Studio Hero Status Card
+    item {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Box(modifier = Modifier.fillMaxWidth().height(152.dp)) {
+          Image(
+            painter = painterResource(id = R.drawable.img_hero_banner),
+            contentDescription = "অ্যাকুস্টিক কল স্টুডিও ব্যানার",
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+          )
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .background(
+                  Brush.verticalGradient(
+                    colors = listOf(MidnightNavy.copy(alpha = 0.25f), MidnightNavy.copy(alpha = 0.92f))
+                  )
+                )
+          )
+          Column(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Surface(
+                color = if (webhookConfigured) EmeraldContainer else AmberContainer,
+                shape = RoundedCornerShape(50),
+                onClick = onOpenWebhookTab,
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    imageVector =
+                      if (webhookConfigured) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = if (webhookConfigured) EmeraldBright else AmberWarning,
+                  )
+                  Text(
+                    text =
+                      if (webhookConfigured) "ওয়েবসাইট ওয়েবহুক সক্রিয়"
+                      else "ওয়েবসাইট URL সেট করুন",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (webhookConfigured) EmeraldBright else AmberWarning,
+                  )
+                }
+              }
+
+              Surface(
+                color = SlateElevated.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(50),
+              ) {
+                Text(
+                  text = if (liveState.activeRecording) "LIVE REC" else "READY",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (liveState.activeRecording) CoralError else EmeraldBright,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+              }
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              MiniStatBadge(
+                label = "মোট কল",
+                value = totalCount.toString(),
+                accent = CyanSecondary,
+                modifier = Modifier.weight(1f),
+              )
+              MiniStatBadge(
+                label = "ওয়েবসাইটে গেছে",
+                value = uploadedCount.toString(),
+                accent = EmeraldBright,
+                modifier = Modifier.weight(1f),
+              )
+              MiniStatBadge(
+                label = "অপেক্ষমাণ",
+                value = pendingCount.toString(),
+                accent = AmberWarning,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Runtime Permission Banner
+    if (!permissionsGranted) {
+      item {
+        Card(
+          modifier =
+            Modifier.fillMaxWidth().border(1.dp, AmberWarning.copy(alpha = 0.5f), MaterialTheme.shapes.medium),
+          shape = MaterialTheme.shapes.medium,
+          colors = CardDefaults.cardColors(containerColor = AmberContainer.copy(alpha = 0.5f)),
+        ) {
+          Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Security,
+              contentDescription = null,
+              tint = AmberWarning,
+              modifier = Modifier.size(28.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = "কল ও অডিও রেকর্ডিং অনুমতি প্রয়োজন",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = "কল শনাক্ত করতে ও অডিও রেকর্ড করতে মাইক্রোফোন ও ফোন স্টেট অনুমতি দিন।",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            FilledTonalButton(
+              onClick = onRequestPermissions,
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("grant_permissions_button"),
+            ) {
+              Text("অনুমতি দিন")
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Live Acoustic Recorder Console
+    item {
+      Card(
+        modifier =
+          Modifier.fillMaxWidth()
+            .border(
+              width = 1.dp,
+              color = if (liveState.activeRecording) CoralError.copy(alpha = 0.7f) else SlateBorder,
+              shape = MaterialTheme.shapes.large,
+            ),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(16.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                tint = if (liveState.activeRecording) CoralError else EmeraldBright,
+              )
+              Text(
+                text =
+                  if (liveState.activeRecording) "অডিও রেকর্ডিং চলছে" else "লাইভ কল রেকর্ডার",
+                style = MaterialTheme.typography.titleLarge,
+              )
+            }
+            Text(
+              text = formatDurationMmSs(liveState.elapsedSeconds),
+              style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
+              color = if (liveState.activeRecording) CoralError else EmeraldBright,
+            )
+          }
+
+          LiveWaveformVisualizer(
+            isRecording = liveState.activeRecording,
+            amplitude = liveState.amplitude,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+          )
+
+          AnimatedVisibility(visible = liveState.activeRecording) {
+            Surface(
+              color = CoralContainer.copy(alpha = 0.65f),
+              shape = MaterialTheme.shapes.small,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text =
+                  "রেকর্ড হচ্ছে: ${liveState.contactName.ifBlank { liveState.phoneNumber }} (${liveState.callDirection.labelBn})",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              )
+            }
+          }
+
+          Button(
+            onClick = {
+              if (!permissionsGranted) {
+                onRequestPermissions()
+              } else if (liveState.activeRecording) {
+                onStopRecording()
+              } else {
+                onStartRecording(phoneNumber, contactName)
+              }
+            },
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(54.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("record_toggle_button"),
+            shape = RoundedCornerShape(16.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = if (liveState.activeRecording) CoralError else EmeraldPrimary,
+                contentColor = if (liveState.activeRecording) Color.White else MidnightNavy,
+              ),
+          ) {
+            Icon(
+              imageVector = if (liveState.activeRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+              contentDescription = null,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text =
+                if (liveState.activeRecording) "রেকর্ডিং থামান ও সেভ করুন"
+                else "তাৎক্ষণিক রেকর্ডিং শুরু করুন",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
+
+    // 4. Smart Dialer & Auto-Record Trigger Card
+    item {
+      Card(
+        modifier =
+          Modifier.fillMaxWidth().border(1.dp, SlateBorder, MaterialTheme.shapes.large),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "কল ডায়ালার ও অটো-রেকর্ড",
+                style = MaterialTheme.typography.titleLarge,
+              )
+              Text(
+                text = "কল দিলে স্বয়ংক্রিয়ভাবে রেকর্ড হয়ে ওয়েবসাইটে যাবে",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = userConfig?.autoRecordCalls ?: true,
+              onCheckedChange = onToggleAutoRecord,
+              modifier = Modifier.testTag("auto_record_switch"),
+              colors =
+                SwitchDefaults.colors(
+                  checkedThumbColor = MidnightNavy,
+                  checkedTrackColor = EmeraldPrimary,
+                ),
+            )
+          }
+
+          OutlinedTextField(
+            value = phoneNumber,
+            onValueChange = { phoneNumber = it },
+            label = { Text("ফোন নম্বর") },
+            placeholder = { Text("+88017XXXXXXXX") },
+            leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = MonoFontFamily),
+            modifier = Modifier.fillMaxWidth().testTag("dialer_phone_input"),
+            colors =
+              OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = EmeraldPrimary,
+                unfocusedBorderColor = SlateBorder,
+              ),
+          )
+
+          OutlinedTextField(
+            value = contactName,
+            onValueChange = { contactName = it },
+            label = { Text("কলারের নাম বা লেবেল (ঐচ্ছিক)") },
+            placeholder = { Text("যেমন: ক্লায়েন্ট অর্ডার কল") },
+            leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dialer_contact_input"),
+            colors =
+              OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = EmeraldPrimary,
+                unfocusedBorderColor = SlateBorder,
+              ),
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            OutlinedButton(
+              onClick = {
+                if (!permissionsGranted) {
+                  onRequestPermissions()
+                } else {
+                  onDialCall(phoneNumber, contactName)
+                }
+              },
+              modifier =
+                Modifier.weight(1f)
+                  .height(52.dp)
+                  .minimumInteractiveComponentSize()
+                  .testTag("dial_call_button"),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Icon(Icons.Rounded.Call, contentDescription = null, tint = EmeraldBright)
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("কল দিন", color = EmeraldBright, fontWeight = FontWeight.SemiBold)
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector =
+                if (userConfig?.autoUploadToWebsite == true) Icons.Rounded.CheckCircle
+                else Icons.Rounded.AutoAwesome,
+              contentDescription = null,
+              tint = CyanSecondary,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text =
+                if (userConfig?.autoUploadToWebsite == true && webhookConfigured) {
+                  "কল শেষ হওয়ার সাথে সাথেই ওয়েবসাইটে অটো-আপলোড হবে"
+                } else {
+                  "ওয়েবসাইট অটো-আপলোড চালু করতে 'ওয়েবসাইট সেটআপ' ট্যাব দেখুন"
+                },
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun MiniStatBadge(
+  label: String,
+  value: String,
+  accent: Color,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = SlateCard.copy(alpha = 0.85f),
+    shape = MaterialTheme.shapes.small,
+    modifier = modifier.border(1.dp, SlateBorder.copy(alpha = 0.7f), MaterialTheme.shapes.small),
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+      horizontalAlignment = Alignment.Start,
+    ) {
+      Text(
+        text = value,
+        style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
+        color = accent,
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun LiveWaveformVisualizer(
+  isRecording: Boolean,
+  amplitude: Float,
+  modifier: Modifier = Modifier,
+) {
+  val animatedAmp by
+    animateFloatAsState(
+      targetValue = if (isRecording) amplitude else 0.12f,
+      animationSpec = spring(stiffness = 300f),
+      label = "wave_amp",
+    )
+
+  Surface(
+    color = MidnightNavy.copy(alpha = 0.7f),
+    shape = MaterialTheme.shapes.medium,
+    modifier = modifier.border(1.dp, SlateBorder.copy(alpha = 0.5f), MaterialTheme.shapes.medium),
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
+      val barCount = 28
+      val totalWidth = size.width
+      val slotWidth = totalWidth / barCount
+      val barWidth = slotWidth * 0.55f
+      val centerY = size.height / 2f
+
+      for (i in 0 until barCount) {
+        val waveShape = abs(sin((i * 0.45f) + (animatedAmp * 12f)))
+        val heightFactor =
+          if (isRecording) (0.2f + (animatedAmp * 0.8f * waveShape)).coerceIn(0.15f, 1f)
+          else (0.16f + 0.14f * abs(sin(i * 0.5f)))
+        val barHeight = size.height * heightFactor
+        val x = i * slotWidth + (slotWidth - barWidth) / 2f
+        val top = centerY - barHeight / 2f
+
+        drawRoundRect(
+          color = if (isRecording) EmeraldBright else SlateBorder,
+          topLeft = Offset(x, top),
+          size = Size(barWidth, barHeight),
+          cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+        )
+      }
+    }
+  }
+}
+
+fun formatDurationMmSs(totalSeconds: Long): String {
+  val mins = totalSeconds / 60
+  val secs = totalSeconds % 60
+  return String.format(Locale.US, "%02d:%02d", mins, secs)
+}

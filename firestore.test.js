@@ -1,0 +1,220 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_user_123";
+const BOB_UID = "bob_user_456";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+function validConfig(uid, ts) {
+  return {
+    userId: uid,
+    email: "alice@example.com",
+    displayName: "Alice",
+    webhookUrl: "https://example.com/api/call-recordings",
+    webhookAuthToken: "secret-token-123",
+    autoRecordCalls: true,
+    autoUploadToWebsite: true,
+    audioQuality: "HIGH",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function validRecording(uid, ts) {
+  return {
+    userId: uid,
+    phoneNumber: "+8801712345678",
+    contactName: "Rahim Bhai",
+    callDirection: "OUTGOING",
+    durationSeconds: 42,
+    fileSizeBytes: 245760,
+    localFilePath: "/data/user/0/com.aistudio.callsync.qwmzpt/files/recordings/call_1.m4a",
+    fileName: "call_20261207_125000.m4a",
+    notes: "Client follow-up call",
+    uploadStatus: "PENDING",
+    webhookEndpoint: "https://example.com/api/call-recordings",
+    httpResponseCode: 0,
+    serverResponse: "",
+    uploadedAtEpochMs: 0,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function validWebhookLog(uid, ts) {
+  return {
+    userId: uid,
+    recordingId: "rec_001",
+    fileName: "call_20261207_125000.m4a",
+    targetUrl: "https://example.com/api/call-recordings",
+    httpStatus: 200,
+    success: true,
+    responseMessage: "OK",
+    durationMs: 312,
+    createdAt: ts,
+  };
+}
+
+test("Unauthenticated user cannot read or write any collection", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = new Date(Date.now() - 2000);
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).set(validConfig(ALICE_UID, ts)));
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("recordings").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_1").set(validRecording(ALICE_UID, ts))
+  );
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("upload_logs").get());
+});
+
+test("UserConfig create, update, and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 5000);
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validConfig(ALICE_UID, ts)));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
+
+  // Partial update of webhook settings
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      webhookUrl: "https://mysite.org/webhook",
+      autoUploadToWebsite: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject immutable createdAt modification
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject ghost field on create
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).set({
+      ...validConfig(BOB_UID, ts),
+      isAdmin: true,
+    })
+  );
+
+  // Cross-user read/write blocked
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).update({ webhookUrl: "https://evil.com" }));
+});
+
+test("CallRecording CRUD, action-based partial updates, and validation parity", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 10000);
+
+  const recRef = aliceDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_001");
+  await assertSucceeds(recRef.set(validRecording(ALICE_UID, ts)));
+
+  // List subcollection succeeds for owner
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("recordings").get());
+
+  // Action 1: Edit contactName / notes
+  await assertSucceeds(
+    recRef.update({
+      contactName: "Karim Enterprise",
+      notes: "Confirmed order delivery",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Action 2: Update website upload status
+  await assertSucceeds(
+    recRef.update({
+      uploadStatus: "UPLOADED",
+      webhookEndpoint: "https://example.com/api/call-recordings",
+      httpResponseCode: 201,
+      serverResponse: "{\"status\":\"saved\"}",
+      uploadedAtEpochMs: Date.now(),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject mixing Action 1 and Action 2 or mutating immutable phoneNumber/createdAt
+  await assertFails(
+    recRef.update({
+      phoneNumber: "01999999999",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject @DocumentId 'id' inside payload
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_002").set({
+      ...validRecording(ALICE_UID, ts),
+      id: "rec_002",
+    })
+  );
+
+  // Reject future timestamp
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_003").set(
+      validRecording(ALICE_UID, new Date(Date.now() + 60000))
+    )
+  );
+
+  // Reject cross-user access
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("recordings").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_001").delete());
+
+  // Owner delete succeeds
+  await assertSucceeds(recRef.delete());
+});
+
+test("WebhookLog create, immutable update rejection, and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 4000);
+
+  const logRef = aliceDb.collection("users").doc(ALICE_UID).collection("upload_logs").doc("log_001");
+  await assertSucceeds(logRef.set(validWebhookLog(ALICE_UID, ts)));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("upload_logs").get());
+
+  // Updates are forbidden on audit logs
+  await assertFails(logRef.update({ httpStatus: 500 }));
+
+  // Cross-user list blocked
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("upload_logs").get());
+});

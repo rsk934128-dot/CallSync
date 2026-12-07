@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">CallSync</string>
+    <string name="auth_headline">কল রেকর্ডিং ও ওয়েব সিঙ্ক</string>
+    <string name="auth_subtitle">মোবাইল কল স্বয়ংক্রিয়ভাবে রেকর্ড করুন, আপনার ওয়েবসাইটে পাঠান এবং ক্লাউড ডাটাবেসে নিরাপদে সংরক্ষণ করুন।</string>
+    <string name="sign_in_google">Google দিয়ে সাইন ইন করুন</string>
+    <string name="nav_recorder">কল ও রেকর্ড</string>
+    <string name="nav_recordings">সংরক্ষিত কল</string>
+    <string name="nav_webhook">ওয়েবসাইট সেটআপ</string>
+    <string name="notification_channel_name">কল রেকর্ডিং</string>
+    <string name="notification_channel_desc">কল চলাকালীন অডিও রেকর্ডিংয়ের সক্রিয় অবস্থা দেখায়</string>
+    <string name="notification_recording_title">কল রেকর্ডিং চলছে</string>
+    <string name="notification_recording_text">অডিও ক্যাপচার ও ওয়েবসাইট সিঙ্কের জন্য প্রস্তুত হচ্ছে</string>
+</resources>

@@ -1,0 +1,558 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.model.AudioQuality
+import com.example.model.UserConfig
+import com.example.model.WebhookLog
+import com.example.ui.UiState
+import com.example.ui.theme.CoralContainer
+import com.example.ui.theme.CoralError
+import com.example.ui.theme.CyanSecondary
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.MidnightNavy
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateCard
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun WebhookSetupScreen(
+  userConfig: UserConfig?,
+  uploadLogsState: UiState<List<WebhookLog>>,
+  isTestingWebhook: Boolean,
+  lastTestResult: String?,
+  onSaveSettings: (
+    webhookUrl: String,
+    authToken: String,
+    autoRecordCalls: Boolean,
+    autoUploadToWebsite: Boolean,
+    audioQuality: AudioQuality,
+  ) -> Unit,
+  onTestConnection: (webhookUrl: String, authToken: String) -> Unit,
+) {
+  val clipboardManager = LocalClipboardManager.current
+  var webhookUrl by remember { mutableStateOf("") }
+  var authToken by remember { mutableStateOf("") }
+  var autoRecordCalls by remember { mutableStateOf(true) }
+  var autoUploadToWebsite by remember { mutableStateOf(true) }
+  var audioQuality by remember { mutableStateOf(AudioQuality.HIGH) }
+  var initializedFromConfig by remember { mutableStateOf(false) }
+  var copiedVercelTemplate by remember { mutableStateOf(false) }
+
+  val isVercelUrl = remember(webhookUrl) { webhookUrl.lowercase().contains(".vercel.app") }
+
+  LaunchedEffect(userConfig) {
+    if (userConfig != null && !initializedFromConfig) {
+      webhookUrl = userConfig.webhookUrl
+      authToken = userConfig.webhookAuthToken
+      autoRecordCalls = userConfig.autoRecordCalls
+      autoUploadToWebsite = userConfig.autoUploadToWebsite
+      audioQuality = AudioQuality.safeValueOf(userConfig.audioQuality)
+      initializedFromConfig = true
+    }
+  }
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp),
+  ) {
+    // 1. Website Webhook Configuration Form
+    item {
+      Card(
+        modifier = Modifier.fillMaxWidth().border(1.dp, SlateBorder, MaterialTheme.shapes.large),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(Icons.Rounded.CloudSync, contentDescription = null, tint = EmeraldBright)
+            Column {
+              Text("ওয়েবসাইট ওয়েবহুক এন্ডপয়েন্ট", style = MaterialTheme.typography.titleLarge)
+              Text(
+                "কল রেকর্ডিং শেষ হলে অডিও ফাইল যে ওয়েবসাইটে পাঠানো হবে",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+
+          OutlinedTextField(
+            value = webhookUrl,
+            onValueChange = { webhookUrl = it },
+            label = { Text("ওয়েবসাইট API / Vercel URL") },
+            placeholder = { Text("https://your-project.vercel.app/api/call-recordings") },
+            leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+            modifier = Modifier.fillMaxWidth().testTag("webhook_url_input"),
+            colors =
+              OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = EmeraldPrimary,
+                unfocusedBorderColor = SlateBorder,
+              ),
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            FilterChip(
+              selected = isVercelUrl,
+              onClick = {
+                if (webhookUrl.isBlank()) {
+                  webhookUrl = "https://your-project.vercel.app/api/call-recordings"
+                }
+              },
+              leadingIcon = {
+                Icon(
+                  imageVector = Icons.Rounded.CloudQueue,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              },
+              label = {
+                Text(
+                  if (isVercelUrl) "Vercel Endpoint সক্রিয়"
+                  else "Vercel URL প্রিসেট বসাও"
+                )
+              },
+              modifier = Modifier.testTag("vercel_preset_chip"),
+              colors =
+                FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = EmeraldContainer,
+                  selectedLabelColor = EmeraldBright,
+                ),
+            )
+          }
+
+          OutlinedTextField(
+            value = authToken,
+            onValueChange = { authToken = it },
+            label = { Text("Bearer / API টোকেন (ঐচ্ছিক)") },
+            placeholder = { Text("আপনার সার্ভারের সিক্রেট টোকেন") },
+            leadingIcon = { Icon(Icons.Rounded.Key, contentDescription = null) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+            modifier = Modifier.fillMaxWidth().testTag("webhook_token_input"),
+            colors =
+              OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = EmeraldPrimary,
+                unfocusedBorderColor = SlateBorder,
+              ),
+          )
+
+          SettingToggleRow(
+            title = "কল অটো-রেকর্ডিং",
+            subtitle = "ইনকামিং ও আউটগোয়িং কল শনাক্ত হলে অডিও রেকর্ড চালু হবে",
+            checked = autoRecordCalls,
+            onCheckedChange = { autoRecordCalls = it },
+          )
+
+          SettingToggleRow(
+            title = "ওয়েবসাইটে অটো-আপলোড",
+            subtitle = "রেকর্ডিং শেষ হওয়া মাত্র স্বয়ংক্রিয়ভাবে ওয়েবসাইটে পাঠাবে",
+            checked = autoUploadToWebsite,
+            onCheckedChange = { autoUploadToWebsite = it },
+          )
+
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("অডিও রেকর্ডিং কোয়ালিটি", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+              AudioQuality.entries.forEach { quality ->
+                FilterChip(
+                  selected = audioQuality == quality,
+                  onClick = { audioQuality = quality },
+                  label = { Text(quality.labelBn) },
+                  colors =
+                    FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = EmeraldContainer,
+                      selectedLabelColor = EmeraldBright,
+                    ),
+                )
+              }
+            }
+          }
+
+          if (lastTestResult != null) {
+            Surface(
+              color = MidnightNavy.copy(alpha = 0.7f),
+              shape = MaterialTheme.shapes.small,
+              modifier = Modifier.fillMaxWidth().border(1.dp, SlateBorder, MaterialTheme.shapes.small),
+            ) {
+              Text(
+                text = lastTestResult,
+                style = MaterialTheme.typography.bodyMedium,
+                color = CyanSecondary,
+                modifier = Modifier.padding(12.dp),
+              )
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            OutlinedButton(
+              onClick = { onTestConnection(webhookUrl, authToken) },
+              enabled = !isTestingWebhook,
+              modifier =
+                Modifier.weight(1f)
+                  .height(50.dp)
+                  .minimumInteractiveComponentSize()
+                  .testTag("test_webhook_button"),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              if (isTestingWebhook) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(18.dp),
+                  color = CyanSecondary,
+                  strokeWidth = 2.dp,
+                )
+              } else {
+                Icon(Icons.Rounded.Send, contentDescription = null, tint = CyanSecondary)
+              }
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("টেস্ট করুন", color = CyanSecondary)
+            }
+
+            Button(
+              onClick = {
+                onSaveSettings(
+                  webhookUrl,
+                  authToken,
+                  autoRecordCalls,
+                  autoUploadToWebsite,
+                  audioQuality,
+                )
+              },
+              modifier =
+                Modifier.weight(1f)
+                  .height(50.dp)
+                  .minimumInteractiveComponentSize()
+                  .testTag("save_webhook_button"),
+              shape = RoundedCornerShape(14.dp),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = EmeraldPrimary,
+                  contentColor = MidnightNavy,
+                ),
+            ) {
+              Icon(Icons.Rounded.Save, contentDescription = null)
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("সংরক্ষণ করুন", fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Vercel Hosting Guide & Developer Payload Specification Card
+    item {
+      Card(
+        modifier = Modifier.fillMaxWidth().border(1.dp, SlateBorder, MaterialTheme.shapes.large),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(Icons.Rounded.Code, contentDescription = null, tint = CyanSecondary)
+            Text("Vercel হোস্টিং ও API টেমপ্লেট", style = MaterialTheme.typography.titleMedium)
+          }
+          Text(
+            text =
+              "আপনার ওয়েবসাইট Vercel-এ হোস্ট করতে Next.js প্রজেক্টে app/api/call-recordings/route.ts তৈরি করে ডিপ্লয় করুন (Vercel ফ্রি প্ল্যানে ফাইল সাইজ সীমা 4.5 MB):",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Surface(
+            color = MidnightNavy,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text =
+                "• audio (file: audio/mp4 .m4a)\n• recordingId, phoneNumber, contactName\n• callDirection (OUTGOING | INCOMING | MANUAL)\n• durationSeconds, fileSizeBytes, deviceModel",
+              style = MaterialTheme.typography.labelSmall,
+              color = EmeraldBright,
+              modifier = Modifier.padding(12.dp),
+            )
+          }
+          OutlinedButton(
+            onClick = {
+              clipboardManager.setText(AnnotatedString(VERCEL_ROUTE_TEMPLATE))
+              copiedVercelTemplate = true
+            },
+            modifier =
+              Modifier.fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("copy_vercel_template_button"),
+            shape = RoundedCornerShape(12.dp),
+          ) {
+            Icon(
+              imageVector =
+                if (copiedVercelTemplate) Icons.Rounded.CheckCircle else Icons.Rounded.ContentCopy,
+              contentDescription = null,
+              tint = if (copiedVercelTemplate) EmeraldBright else CyanSecondary,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text =
+                if (copiedVercelTemplate) "Vercel API কোড কপি হয়েছে!"
+                else "Vercel Next.js API কোড কপি করুন",
+              color = if (copiedVercelTemplate) EmeraldBright else CyanSecondary,
+            )
+          }
+        }
+      }
+    }
+
+    // 3. Recent Webhook Upload Logs
+    item {
+      Text(
+        text = "সাম্প্রতিক ওয়েবসাইট ট্রান্সমিশন লগ",
+        style = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.padding(top = 4.dp),
+      )
+    }
+
+    when (uploadLogsState) {
+      is UiState.Loading -> {
+        item {
+          CircularProgressIndicator(
+            modifier = Modifier.padding(16.dp),
+            color = EmeraldPrimary,
+          )
+        }
+      }
+      is UiState.Error -> {
+        item {
+          Text(
+            text = uploadLogsState.message,
+            color = CoralError,
+            style = MaterialTheme.typography.bodyMedium,
+          )
+        }
+      }
+      is UiState.Success -> {
+        val logs = uploadLogsState.data
+        if (logs.isEmpty()) {
+          item {
+            Surface(
+              color = SlateCard,
+              shape = MaterialTheme.shapes.medium,
+              modifier = Modifier.fillMaxWidth().border(1.dp, SlateBorder, MaterialTheme.shapes.medium),
+            ) {
+              Text(
+                text = "এখনো কোনো ওয়েবসাইট আপলোড বা কানেকশন টেস্ট লগ তৈরি হয়নি।",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp),
+              )
+            }
+          }
+        } else {
+          items(logs, key = { it.id }) { log ->
+            WebhookLogRow(log)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingToggleRow(
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+      Text(text = title, style = MaterialTheme.typography.titleMedium)
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      colors =
+        SwitchDefaults.colors(
+          checkedThumbColor = MidnightNavy,
+          checkedTrackColor = EmeraldPrimary,
+        ),
+    )
+  }
+}
+
+@Composable
+private fun WebhookLogRow(log: WebhookLog) {
+  val dateText =
+    remember(log.createdAt) {
+      val date = log.createdAt?.toDate() ?: Date()
+      SimpleDateFormat("dd MMM, hh:mm:ss a", Locale.getDefault()).format(date)
+    }
+  Surface(
+    color = SlateCard,
+    shape = MaterialTheme.shapes.medium,
+    modifier = Modifier.fillMaxWidth().border(1.dp, SlateBorder, MaterialTheme.shapes.medium),
+  ) {
+    Row(
+      modifier = Modifier.padding(14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        imageVector = if (log.success) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+        contentDescription = null,
+        tint = if (log.success) EmeraldBright else CoralError,
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = log.fileName.ifBlank { log.recordingId },
+          style = MaterialTheme.typography.titleMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = log.targetUrl,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = "$dateText • ${log.durationMs} ms • ${log.responseMessage}",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Surface(
+        color = if (log.success) EmeraldContainer else CoralContainer,
+        shape = RoundedCornerShape(8.dp),
+      ) {
+        Text(
+          text = if (log.httpStatus > 0) "HTTP ${log.httpStatus}" else "ERR",
+          style = MaterialTheme.typography.labelSmall,
+          color = if (log.success) EmeraldBright else CoralError,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+      }
+    }
+  }
+}
+
+private val VERCEL_ROUTE_TEMPLATE =
+  """
+  import { NextRequest, NextResponse } from "next/server";
+
+  export async function POST(req: NextRequest) {
+    const auth = req.headers.get("authorization");
+    if (process.env.WEBHOOK_SECRET && auth !== `Bearer ${'$'}{process.env.WEBHOOK_SECRET}`) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const contentType = req.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      const body = await req.json();
+      return NextResponse.json({ ok: true, event: body.event || "ping" });
+    }
+    const form = await req.formData();
+    const audio = form.get("audio") as File | null;
+    const phoneNumber = String(form.get("phoneNumber") || "");
+    const durationSeconds = Number(form.get("durationSeconds") || 0);
+    // Save `audio` to Vercel Blob / S3 / storage here
+    return NextResponse.json({
+      ok: true,
+      fileName: audio?.name || null,
+      size: audio?.size || 0,
+      phoneNumber,
+      durationSeconds,
+    });
+  }
+  """
+    .trimIndent()
+

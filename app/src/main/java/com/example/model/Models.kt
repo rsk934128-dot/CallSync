@@ -1,0 +1,93 @@
+package com.example.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class CallDirection(val labelBn: String) {
+  OUTGOING("আউটগোয়িং কল"),
+  INCOMING("ইনকামিং কল"),
+  MANUAL("ম্যানুয়াল রেকর্ড");
+
+  companion object {
+    fun safeValueOf(raw: String?): CallDirection =
+      entries.firstOrNull { it.name == raw } ?: MANUAL
+  }
+}
+
+enum class UploadStatus(val labelBn: String) {
+  PENDING("অপেক্ষমাণ"),
+  UPLOADING("পাঠানো হচ্ছে"),
+  UPLOADED("ওয়েবসাইটে পাঠানো হয়েছে"),
+  FAILED("ব্যর্থ হয়েছে");
+
+  companion object {
+    fun safeValueOf(raw: String?): UploadStatus =
+      entries.firstOrNull { it.name == raw } ?: PENDING
+  }
+}
+
+enum class AudioQuality(val labelBn: String, val bitRate: Int, val sampleRate: Int) {
+  STANDARD("স্ট্যান্ডার্ড (64 kbps)", 64_000, 22_050),
+  HIGH("হাই কোয়ালিটি (128 kbps)", 128_000, 44_100);
+
+  companion object {
+    fun safeValueOf(raw: String?): AudioQuality =
+      entries.firstOrNull { it.name == raw } ?: HIGH
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserConfig(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val email: String = "",
+  val displayName: String = "",
+  val webhookUrl: String = "",
+  val webhookAuthToken: String = "",
+  val autoRecordCalls: Boolean = true,
+  val autoUploadToWebsite: Boolean = true,
+  val audioQuality: String = AudioQuality.HIGH.name,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallRecording(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val phoneNumber: String = "",
+  val contactName: String = "",
+  val callDirection: String = CallDirection.MANUAL.name,
+  val durationSeconds: Long = 0L,
+  val fileSizeBytes: Long = 0L,
+  val localFilePath: String = "",
+  val fileName: String = "",
+  val notes: String = "",
+  val uploadStatus: String = UploadStatus.PENDING.name,
+  val webhookEndpoint: String = "",
+  val httpResponseCode: Long = 0L,
+  val serverResponse: String = "",
+  val uploadedAtEpochMs: Long = 0L,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class WebhookLog(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val recordingId: String = "",
+  val fileName: String = "",
+  val targetUrl: String = "",
+  val httpStatus: Long = 0L,
+  val success: Boolean = false,
+  val responseMessage: String = "",
+  val durationMs: Long = 0L,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+)
