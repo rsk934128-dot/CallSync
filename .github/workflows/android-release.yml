@@ -47,16 +47,18 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
-      - name: Prepare Gradle & debug keystore
+      - name: Prepare debug keystore
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           fi
-          chmod +x gradlew
+          [ -f gradlew ] && chmod +x gradlew || true
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
+        run: gradle :app:testDebugUnitTest
 
       - name: Build signed Release APK & AAB (when keystore secrets are configured)
         id: build_release
@@ -71,13 +73,13 @@ jobs:
           if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
             export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
-            ./gradlew :app:assembleRelease :app:bundleRelease
+            gradle :app:assembleRelease :app:bundleRelease
 
             cp app/build/outputs/apk/release/*.apk "release-assets/CallSync-${TAG}-release.apk"
             cp app/build/outputs/bundle/release/*.aab "release-assets/CallSync-${TAG}-release.aab"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            ./gradlew :app:assembleDebug
+            gradle :app:assembleDebug
             cp app/build/outputs/apk/debug/*.apk "release-assets/CallSync-${TAG}-debug.apk"
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
