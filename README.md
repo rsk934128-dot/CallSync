@@ -125,15 +125,20 @@ export async function POST(req: NextRequest) {
   ```
 - **অথবা GitHub Actions থেকে সরাসরি:** GitHub-এ **Actions -> Android GitHub Release -> Run workflow** ক্লিক করে ভার্সন (যেমন `v1.0.0`) দিন।
 
-### ২. সাইনড প্রোডাকশন APK / AAB তৈরি করতে (ঐচ্ছিক কিন্তু প্রস্তাবিত)
+### ২. GitHub Secrets সেটআপ (Firebase ও সাইনড রিলিজ)
+GitHub রিপোজিটরির **Settings -> Secrets and variables -> Actions**-এ নিচের Secret-গুলো যুক্ত করুন:
+
+- **`GOOGLE_SERVICES_JSON`** *(আবশ্যিক)* — প্রজেক্টের `app/google-services.json` ফাইলের সম্পূর্ণ JSON কনটেন্ট। (নিরাপত্তার জন্য GitHub পুশের সময় এটি বাদ পড়ে; Secret হিসেবে যোগ করলে বিল্ড ও Firebase সংযোগ ঠিকমতো কাজ করবে)।
+
+#### সাইনড প্রোডাকশন APK / AAB তৈরি করতে (ঐচ্ছিক কিন্তু প্রস্তাবিত):
 ১. একটি আপলোড কি-স্টোর তৈরি করুন (alias হতে হবে `upload`):
    ```bash
    keytool -genkey -v -keystore my-upload-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
    base64 -w 0 my-upload-key.jks
    ```
-২. GitHub রিপোজিটরির **Settings -> Secrets and variables -> Actions**-এ নিচের তিনটি Secret যুক্ত করুন:
+২. নিচের তিনটি Secret যুক্ত করুন:
    - `ANDROID_KEYSTORE_BASE64` (কি-স্টোরের Base64 টেক্সট)
    - `STORE_PASSWORD`
    - `KEY_PASSWORD`
 
-> Secret যুক্ত করা থাকলে রিলিজে সাইনড `.apk`, `.aab` এবং `checksums-sha256.txt` যুক্ত হবে; আর Secret ছাড়াও টেস্টিংয়ের জন্য স্বয়ংক্রিয়ভাবে `debug.apk` রিলিজ তৈরি হবে।
+> `ANDROID_KEYSTORE_BASE64` যুক্ত করা থাকলে রিলিজে সাইনড `.apk`, `.aab` এবং `checksums-sha256.txt` যুক্ত হবে; আর তা না থাকলেও টেস্টিংয়ের জন্য স্বয়ংক্রিয়ভাবে `debug.apk` রিলিজ তৈরি হবে।
