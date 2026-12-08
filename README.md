@@ -129,6 +129,7 @@ export async function POST(req: NextRequest) {
 GitHub রিপোজিটরির **Settings -> Secrets and variables -> Actions**-এ নিচের Secret-গুলো যুক্ত করুন:
 
 - **`GOOGLE_SERVICES_JSON`** *(আবশ্যিক)* — প্রজেক্টের `app/google-services.json` ফাইলের সম্পূর্ণ JSON কনটেন্ট। (নিরাপত্তার জন্য GitHub পুশের সময় এটি বাদ পড়ে; Secret হিসেবে যোগ করলে বিল্ড ও Firebase সংযোগ ঠিকমতো কাজ করবে)।
+- **`DEBUG_KEYSTORE_BASE64`** *(Google Sign-In চালু রাখতে আবশ্যিক)* — প্রজেক্টের `debug.keystore.base64` ফাইলের কনটেন্ট। এটি যোগ করলে GitHub থেকে তৈরি APK-তেও Firebase-এ রেজিস্টার্ড সঠিক SHA-1 সিগনেচার থাকবে এবং মোবাইলে Google লগইন সাথে সাথে কাজ করবে।
 
 #### সাইনড প্রোডাকশন APK / AAB তৈরি করতে (ঐচ্ছিক কিন্তু প্রস্তাবিত):
 ১. একটি আপলোড কি-স্টোর তৈরি করুন (alias হতে হবে `upload`):

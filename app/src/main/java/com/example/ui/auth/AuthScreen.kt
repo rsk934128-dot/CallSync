@@ -233,7 +233,11 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
               errorMessage = msg
             },
             scope = scope,
-            onAuthCancelled = { isLoading = false },
+            onAuthCancelled = {
+              isLoading = false
+              errorMessage =
+                "Google সাইন-ইন সম্পন্ন হয়নি। আপনি বাতিল না করে থাকলে, এই APK-এর SHA-1 ফিঙ্গারপ্রিন্ট Firebase-এ যুক্ত আছে কিনা যাচাই করুন।"
+            },
           )
         },
         enabled = !isLoading,
