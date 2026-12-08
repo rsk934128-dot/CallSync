@@ -1,0 +1,16 @@
+module.exports = async function handler(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+
+  return res.status(200).json({
+    ok: true,
+    service: "CallSync Studio Web & Webhook Gateway",
+    endpoint: "/api/call-recordings",
+    blobStorageConfigured: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
+    authTokenRequired: Boolean(process.env.WEBHOOK_SECRET),
+    timestamp: new Date().toISOString(),
+  });
+};

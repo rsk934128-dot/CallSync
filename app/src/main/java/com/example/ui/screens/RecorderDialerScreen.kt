@@ -98,7 +98,12 @@ fun RecorderDialerScreen(
   userConfig: UserConfig?,
   recordings: List<CallRecording>,
   permissionsGranted: Boolean,
+  supportsCallScreeningRole: Boolean,
+  hasCallScreeningRole: Boolean,
+  isIgnoringBatteryOpt: Boolean,
   onRequestPermissions: () -> Unit,
+  onRequestCallScreeningRole: () -> Unit,
+  onOpenBatterySettings: () -> Unit,
   onToggleAutoRecord: (Boolean) -> Unit,
   onStartRecording: (phoneNumber: String, contactName: String) -> Unit,
   onStopRecording: () -> Unit,
@@ -499,6 +504,119 @@ fun RecorderDialerScreen(
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
+        }
+      }
+    }
+
+    // 5. Default Calling App Integration & Background Reliability Card
+    item {
+      Card(
+        modifier =
+          Modifier.fillMaxWidth().border(1.dp, SlateBorder, MaterialTheme.shapes.large),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "ডিফল্ট কলিং অ্যাপ থেকে অটো-রেকর্ড",
+                style = MaterialTheme.typography.titleMedium,
+              )
+              Text(
+                text = "ফোনের নিজস্ব কল অ্যাপ থেকে কল করলেও বা কল এলেও রেকর্ড হবে",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Surface(
+              color = if (liveState.monitorActive) EmeraldContainer else AmberContainer,
+              shape = RoundedCornerShape(50),
+            ) {
+              Text(
+                text = if (liveState.monitorActive) "মনিটর চালু" else "বন্ধ",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (liveState.monitorActive) EmeraldBright else AmberWarning,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+              )
+            }
+          }
+
+          if (supportsCallScreeningRole) {
+            DefaultDialerSetupRow(
+              title = "ডিফল্ট কলার নম্বর শনাক্তকরণ",
+              subtitle =
+                if (hasCallScreeningRole) "কলিং অ্যাপ থেকে ডায়াল করা নম্বর ও ধরন অটো শনাক্ত হচ্ছে"
+                else "ডিফল্ট কল অ্যাপের নম্বর পেতে CallSync-কে Caller ID রোল দিন",
+              done = hasCallScreeningRole,
+              actionLabel = "যুক্ত করুন",
+              onAction = onRequestCallScreeningRole,
+              testTag = "request_call_screening_button",
+            )
+          }
+
+          DefaultDialerSetupRow(
+            title = "ব্যাকগ্রাউন্ড ব্যাটারি অনুমতি",
+            subtitle =
+              if (isIgnoringBatteryOpt) "অ্যাপ ব্যাকগ্রাউন্ডে কল শোনার জন্য প্রস্তুত"
+              else "অন্য অ্যাপে কল করলে রেকর্ডিং চালু রাখতে CallSync-এ Unrestricted/No restrictions দিন",
+            done = isIgnoringBatteryOpt,
+            actionLabel = "সেটিংস",
+            onAction = onOpenBatterySettings,
+            testTag = "battery_optimization_button",
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DefaultDialerSetupRow(
+  title: String,
+  subtitle: String,
+  done: Boolean,
+  actionLabel: String,
+  onAction: () -> Unit,
+  testTag: String,
+) {
+  Surface(
+    color = MidnightNavy.copy(alpha = 0.65f),
+    shape = MaterialTheme.shapes.medium,
+    modifier = Modifier.fillMaxWidth().border(1.dp, SlateBorder.copy(alpha = 0.7f), MaterialTheme.shapes.medium),
+  ) {
+    Row(
+      modifier = Modifier.padding(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = if (done) Icons.Rounded.CheckCircle else Icons.Rounded.Security,
+        contentDescription = null,
+        tint = if (done) EmeraldBright else AmberWarning,
+        modifier = Modifier.size(22.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(text = title, style = MaterialTheme.typography.labelLarge)
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      if (!done) {
+        FilledTonalButton(
+          onClick = onAction,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag(testTag),
+        ) {
+          Text(actionLabel)
         }
       }
     }

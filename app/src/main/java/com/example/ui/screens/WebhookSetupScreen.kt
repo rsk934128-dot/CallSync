@@ -147,7 +147,7 @@ fun WebhookSetupScreen(
             value = webhookUrl,
             onValueChange = { webhookUrl = it },
             label = { Text("ওয়েবসাইট API / Vercel URL") },
-            placeholder = { Text("https://your-project.vercel.app/api/call-recordings") },
+            placeholder = { Text("https://callsync-ten.vercel.app/api/call-recordings") },
             leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
@@ -167,8 +167,8 @@ fun WebhookSetupScreen(
             FilterChip(
               selected = isVercelUrl,
               onClick = {
-                if (webhookUrl.isBlank()) {
-                  webhookUrl = "https://your-project.vercel.app/api/call-recordings"
+                if (webhookUrl.isBlank() || webhookUrl.contains("your-project.vercel.app")) {
+                  webhookUrl = "https://callsync-ten.vercel.app/api/call-recordings"
                 }
               },
               leadingIcon = {
@@ -181,7 +181,7 @@ fun WebhookSetupScreen(
               label = {
                 Text(
                   if (isVercelUrl) "Vercel Endpoint সক্রিয়"
-                  else "Vercel URL প্রিসেট বসাও"
+                  else "CallSync Vercel URL বসাও"
                 )
               },
               modifier = Modifier.testTag("vercel_preset_chip"),

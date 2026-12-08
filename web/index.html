@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B1622" />
+  <meta name="description" content="CallSync Studio — মোবাইল কল রেকর্ডিং, লাইভ Vercel ওয়েবহুক API এবং PWABuilder-সাপোর্টেড প্রগ্রেসিভ ওয়েব অ্যাপ।" />
+  <meta property="og:title" content="CallSync Studio — কল রেকর্ডিং ও ক্লাউড ওয়েবহুক" />
+  <meta property="og:description" content="সরাসরি মোবাইল থেকে কল রেকর্ড করে আপনার Vercel ওয়েবসাইটে পাঠান এবং রিয়েলটাইমে পর্যবেক্ষণ করুন।" />
+  <meta property="og:image" content="/images/hero_banner.jpg" />
+  <meta property="og:type" content="website" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CallSync" />
+  <title>CallSync Studio — কল রেকর্ডিং ও ওয়েবহুক PWA</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-row">
+      <a href="#top" class="brand">
+        <img src="/icons/icon-192.png" alt="CallSync Logo" />
+        <span>CallSync Studio</span>
+        <span class="brand-badge">PWA</span>
+      </a>
+
+      <nav class="nav-links" aria-label="প্রধান নেভিগেশন">
+        <a href="#dashboard">ড্যাশবোর্ড</a>
+        <a href="#api-tester">ওয়েবহুক টেস্ট</a>
+        <a href="#pwabuilder">PWABuilder</a>
+        <a href="#architecture">আর্কিটেকচার</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="status-pill" id="apiStatusPill">
+          <span class="status-dot" id="apiStatusDot"></span>
+          <span id="apiStatusText">API যাচাই হচ্ছে...</span>
+        </div>
+        <button class="btn btn-primary" id="installPwaBtn" type="button">PWA ইনস্টল করুন</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="eyebrow">PWABuilder Ready • Vercel Serverless API</span>
+          <h1>
+            কল রেকর্ডিং ও <span class="gradient-text">লাইভ ওয়েব সিঙ্ক</span> ড্যাশবোর্ড
+          </h1>
+          <p class="hero-lead">
+            CallSync Android অ্যাপ থেকে রেকর্ড হওয়া প্রতিটি কল স্বয়ংক্রিয়ভাবে আপনার এই ওয়েবসাইটের সুরক্ষিত API-তে পৌঁছে যায়। ব্রাউজার থেকেই এটি PWA হিসেবে ইনস্টল করুন অথবা PWABuilder দিয়ে APK/Store প্যাকেজ তৈরি করুন।
+          </p>
+
+          <div class="endpoint-box">
+            <code id="webhookEndpointCode">https://callsync-ten.vercel.app/api/call-recordings</code>
+            <button class="btn btn-secondary" id="copyEndpointBtn" type="button">কপি করুন</button>
+          </div>
+
+          <div class="hero-cta-row">
+            <button class="btn btn-primary" id="quickPingBtn" type="button">লাইভ API টেস্ট করুন</button>
+            <a class="btn btn-ghost" href="https://www.pwabuilder.com/reportcard?site=https://callsync-ten.vercel.app/" target="_blank" rel="noopener noreferrer">
+              PWABuilder রিপোর্ট দেখুন
+            </a>
+          </div>
+        </div>
+
+        <div class="hero-visual">
+          <img src="/images/hero_banner.jpg" alt="CallSync Studio Acoustic Interface" />
+          <div class="hero-float-bar">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <div class="eq-bars" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+              </div>
+              <div>
+                <div style="font-weight:700;font-size:0.95rem;">Webhook Gateway সক্রিয়</div>
+                <div style="font-size:0.8rem;color:var(--text-muted);">POST multipart/form-data &amp; JSON</div>
+              </div>
+            </div>
+            <span class="tag" id="blobBadge">LIVE</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="container metrics-strip">
+        <div class="metric-card">
+          <div class="metric-label">API গেটওয়ে</div>
+          <div class="metric-value" id="metricGateway">ONLINE</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">PWA ম্যানিফেস্ট ও SW</div>
+          <div class="metric-value" id="metricPwa">READY</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">রিসিভ হওয়া ইভেন্ট</div>
+          <div class="metric-value" id="metricCount">0</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">ফাইল সীমা (Vercel)</div>
+          <div class="metric-value">4.5 MB</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Dashboard & Webhook Tester -->
+    <section class="section" id="dashboard">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2>লাইভ ওয়েবহুক টেস্টার ও কল ফিড</h2>
+            <p>অ্যান্ড্রয়েড অ্যাপ ছাড়াও এখান থেকেই সরাসরি পিং বা নমুনা অডিও পাঠিয়ে আপনার Vercel API পরীক্ষা করুন।</p>
+          </div>
+          <button class="btn btn-secondary" id="refreshFeedBtn" type="button">তালিকা রিফ্রেশ করুন</button>
+        </div>
+
+        <div class="two-col" id="api-tester">
+          <div class="card">
+            <h3>অডিও ও কল মেটাডাটা আপলোড টেস্ট</h3>
+            <p class="card-subtitle">CallSync অ্যাপ যেভাবে `multipart/form-data` পাঠায়, ঠিক সেই ফরম্যাটে এই সাইটের `/api/call-recordings`-এ টেস্ট পাঠান।</p>
+
+            <form id="testUploadForm" class="form-grid">
+              <div class="field">
+                <label for="testPhone">ফোন নম্বর</label>
+                <input id="testPhone" type="text" value="+8801711000000" required />
+              </div>
+              <div class="field">
+                <label for="testContact">কন্ট্যাক্ট নাম</label>
+                <input id="testContact" type="text" value="CallSync Demo" />
+              </div>
+              <div class="field">
+                <label for="testDirection">কলের ধরন</label>
+                <select id="testDirection">
+                  <option value="OUTGOING">OUTGOING (আউটগোয়িং)</option>
+                  <option value="INCOMING">INCOMING (ইনকামিং)</option>
+                  <option value="MANUAL">MANUAL (সরাসরি)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="testToken">Bearer টোকেন (ঐচ্ছিক)</label>
+                <input id="testToken" type="password" placeholder="WEBHOOK_SECRET থাকলে দিন" />
+              </div>
+              <div class="field full">
+                <label for="testAudioFile">অডিও ফাইল নির্বাচন করুন (খালি রাখলে নমুনা WAV অডিও তৈরি হবে)</label>
+                <input id="testAudioFile" type="file" accept="audio/*" />
+              </div>
+              <div class="field full" style="display:flex;flex-direction:row;gap:10px;flex-wrap:wrap;">
+                <button class="btn btn-primary" type="submit" id="sendMultipartBtn">অডিও সহ টেস্ট পাঠান</button>
+                <button class="btn btn-secondary" type="button" id="sendJsonPingBtn">JSON পিং পাঠান</button>
+              </div>
+            </form>
+
+            <pre class="console-box" id="apiConsoleOutput">// API রেসপন্স এখানে প্রদর্শিত হবে...</pre>
+          </div>
+
+          <div class="card">
+            <h3>সাম্প্রতিক রিসিভ হওয়া কল ও পিং লগ</h3>
+            <p class="card-subtitle">সর্বশেষ আপলোড হওয়া কল রেকর্ডিং ও কানেকশন টেস্টগুলো নিচে দেখা যাবে (অডিও থাকলে সরাসরি প্লে করা যাবে)।</p>
+
+            <div class="feed-list" id="recordingsFeed">
+              <div class="empty-feed">লোড হচ্ছে...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PWABuilder Readiness -->
+    <section class="section" id="pwabuilder">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2>PWABuilder রেডিনেস স্ট্যাটাস</h2>
+            <p>pwabuilder.com-এ `https://callsync-ten.vercel.app/` স্ক্যান করলে নিচের প্রতিটি শর্ত স্বয়ংক্রিয়ভাবে পাস হবে।</p>
+          </div>
+          <a class="btn btn-ghost" href="https://www.pwabuilder.com/reportcard?site=https://callsync-ten.vercel.app/" target="_blank" rel="noopener noreferrer">
+            PWABuilder ওপেন করুন
+          </a>
+        </div>
+
+        <div class="pwa-grid">
+          <div class="pwa-check-item">
+            <div class="check-badge" id="chkManifestBadge">✓</div>
+            <div>
+              <strong>Web App Manifest</strong>
+              <div class="feed-sub" id="chkManifestText">/manifest.webmanifest সংযুক্ত (name, start_url, display: standalone)</div>
+            </div>
+          </div>
+          <div class="pwa-check-item">
+            <div class="check-badge" id="chkSwBadge">…</div>
+            <div>
+              <strong>Service Worker &amp; Offline</strong>
+              <div class="feed-sub" id="chkSwText">/sw.js রেজিস্ট্রেশন ও অফলাইন ক্যাশ যাচাই হচ্ছে...</div>
+            </div>
+          </div>
+          <div class="pwa-check-item">
+            <div class="check-badge">✓</div>
+            <div>
+              <strong>PWABuilder Icons &amp; Screenshots</strong>
+              <div class="feed-sub">192×192, 512×512 (any + maskable) PNG আইকন এবং ওয়াইড/মোবাইল স্ক্রিনশট</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Visual Showcase & Architecture -->
+    <section class="section" id="architecture">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2>অ্যান্ড্রয়েড অ্যাপ ও ক্লাউড ওয়ার্কফ্লো</h2>
+            <p>মোবাইল অ্যাপে আপনার `https://callsync-ten.vercel.app/api/call-recordings` লিংক বসালেই কল রেকর্ডিং সরাসরি এখানে চলে আসবে।</p>
+          </div>
+        </div>
+
+        <div class="showcase-grid">
+          <article class="showcase-card">
+            <img src="/images/ui_showcase.jpg" alt="CallSync Android App Screens" />
+            <div class="showcase-caption">
+              <h3>CallSync মোবাইল স্টুডিও</h3>
+              <p class="feed-sub">
+                অ্যাপের <strong>ওয়েবসাইট সেটআপ</strong> ট্যাবে গিয়ে Vercel URL প্রিসেট চাপুন বা উপরের লিংকটি সেভ করে <strong>টেস্ট করুন</strong> বাটনে চাপ দিন।
+              </p>
+            </div>
+          </article>
+
+          <article class="showcase-card">
+            <img src="/images/workflow_pipeline.jpg" alt="CallSync Cloud Sync Architecture" />
+            <div class="showcase-caption">
+              <h3>স্থায়ী অডিও স্টোরেজ (Vercel Blob)</h3>
+              <p class="feed-sub">
+                Vercel প্রজেক্টের Environment Variables-এ <code>BLOB_READ_WRITE_TOKEN</code> যুক্ত করলে পাঠানো প্রতিটি `.m4a` ফাইল স্থায়ীভাবে সংরক্ষিত হবে।
+              </p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <div>CallSync Studio • Built for Vercel &amp; PWABuilder</div>
+      <div style="font-family:var(--font-mono);font-size:0.82rem;">https://callsync-ten.vercel.app/</div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toastBanner" role="status" aria-live="polite"></div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

@@ -1,8 +1,12 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.role.RoleManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -70,6 +74,7 @@ import com.example.R
 import com.example.data.CallSyncRepository
 import com.example.data.LocalPrefsStore
 import com.example.data.WebsiteWebhookUploader
+import com.example.recording.CallMonitorService
 import com.example.ui.auth.signOutUser
 import com.example.ui.screens.RecorderDialerScreen
 import com.example.ui.screens.RecordingsLibraryScreen
@@ -196,6 +201,54 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
 
   val userConfig = (userConfigState as? UiState.Success)?.data
   val recordingsList = (recordingsState as? UiState.Success)?.data.orEmpty()
+  val autoRecordEnabled = userConfig?.autoRecordCalls ?: true
+
+  val roleManager =
+    remember(context) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        context.getSystemService(RoleManager::class.java)
+      } else {
+        null
+      }
+    }
+  val supportsCallScreeningRole =
+    remember(roleManager) {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        roleManager?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) == true
+    }
+  var hasCallScreeningRole by remember {
+    mutableStateOf(
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+    )
+  }
+  val callScreeningLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        hasCallScreeningRole = roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+      }
+    }
+
+  val powerManager = remember(context) { context.getSystemService(PowerManager::class.java) }
+  var isIgnoringBatteryOpt by remember {
+    mutableStateOf(powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true)
+  }
+  val batterySettingsLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+      isIgnoringBatteryOpt = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }
+
+  LaunchedEffect(permissionsGranted, autoRecordEnabled) {
+    if (permissionsGranted && autoRecordEnabled) {
+      CallMonitorService.start(context)
+    } else {
+      CallMonitorService.stop(context)
+    }
+  }
 
   val navigateToTab: (AppDestination) -> Unit = { dest ->
     navController.navigate(dest.route) {
@@ -314,7 +367,22 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
                 userConfig = userConfig,
                 recordings = recordingsList,
                 permissionsGranted = permissionsGranted,
+                supportsCallScreeningRole = supportsCallScreeningRole,
+                hasCallScreeningRole = hasCallScreeningRole,
+                isIgnoringBatteryOpt = isIgnoringBatteryOpt,
                 onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                onRequestCallScreeningRole = {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && roleManager != null) {
+                    callScreeningLauncher.launch(
+                      roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+                    )
+                  }
+                },
+                onOpenBatterySettings = {
+                  batterySettingsLauncher.launch(
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                  )
+                },
                 onToggleAutoRecord = { vm.toggleAutoRecordQuick(it) },
                 onStartRecording = { num, name -> vm.startManualRecording(context, num, name) },
                 onStopRecording = { vm.stopRecording(context) },

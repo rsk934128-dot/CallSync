@@ -1,0 +1,69 @@
+{
+  "id": "/",
+  "name": "CallSync Studio — কল রেকর্ডিং ও ক্লাউড ওয়েবহুক",
+  "short_name": "CallSync",
+  "description": "মোবাইল কল স্বয়ংক্রিয়ভাবে রেকর্ড করুন, সরাসরি ওয়েবসাইট API-তে পাঠান এবং ক্লাউড ডাটাবেসে নিরাপদে সংরক্ষণ ও ম্যানেজ করুন।",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "lang": "bn",
+  "dir": "ltr",
+  "theme_color": "#0B1622",
+  "background_color": "#0B1622",
+  "categories": ["productivity", "utilities", "business"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshots/desktop-showcase.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "CallSync Studio Web Dashboard & Webhook Monitor"
+    },
+    {
+      "src": "/screenshots/mobile-showcase.png",
+      "sizes": "540x960",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "CallSync Mobile Companion & Recorder"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "লাইভ ড্যাশবোর্ড",
+      "short_name": "ড্যাশবোর্ড",
+      "description": "রিসিভ হওয়া কল রেকর্ডিং ও লগ দেখুন",
+      "url": "/#dashboard",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "API ওয়েবহুক টেস্ট",
+      "short_name": "টেস্ট API",
+      "description": "CallSync ওয়েবহুক এন্ডপয়েন্ট পরীক্ষা করুন",
+      "url": "/#api-tester",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+package com.example.recording
+
+import android.os.Build
+import android.telecom.Call
+import android.telecom.CallScreeningService
+import com.example.data.LocalPrefsStore
+import com.example.model.CallDirection
+
+/**
+ * Receives incoming and outgoing call metadata (including phone number and direction)
+ * whenever calls are made or received in the device's default Calling app.
+ */
+class CallSyncScreeningService : CallScreeningService() {
+  override fun onScreenCall(callDetails: Call.Details) {
+    val rawHandle = callDetails.handle?.schemeSpecificPart?.trim().orEmpty()
+    val direction =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (callDetails.callDirection == Call.Details.DIRECTION_OUTGOING) {
+          CallDirection.OUTGOING
+        } else {
+          CallDirection.INCOMING
+        }
+      } else {
+        CallDirection.INCOMING
+      }
+
+    LocalPrefsStore(this).saveDefaultCallDetails(rawHandle, direction.name)
+    respondToCall(callDetails, CallResponse.Builder().build())
+  }
+}

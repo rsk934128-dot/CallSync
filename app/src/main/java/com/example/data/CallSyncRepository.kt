@@ -80,7 +80,7 @@ class CallSyncRepository(
             "userId" to uid,
             "email" to email.take(150),
             "displayName" to displayName.take(100),
-            "webhookUrl" to "",
+            "webhookUrl" to "https://callsync-ten.vercel.app/api/call-recordings",
             "webhookAuthToken" to "",
             "autoRecordCalls" to true,
             "autoUploadToWebsite" to true,

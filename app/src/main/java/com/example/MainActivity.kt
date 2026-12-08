@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,6 +12,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.model.CallDirection
+import com.example.recording.CallRecorderService
 import com.example.ui.AuthenticatedCallSyncShell
 import com.example.ui.auth.AuthScreen
 import com.example.ui.theme.CallSyncTheme
@@ -22,10 +25,27 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    handleAutoStartIntent(intent)
     setContent {
       CallSyncTheme {
         AppRoot()
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleAutoStartIntent(intent)
+  }
+
+  private fun handleAutoStartIntent(intent: Intent?) {
+    if (intent?.getBooleanExtra(CallRecorderService.EXTRA_AUTO_START_FROM_NOTIF, false) == true) {
+      intent.removeExtra(CallRecorderService.EXTRA_AUTO_START_FROM_NOTIF)
+      val phone = intent.getStringExtra(CallRecorderService.EXTRA_PHONE_NUMBER).orEmpty().ifBlank { "ডিফল্ট কল" }
+      val name = intent.getStringExtra(CallRecorderService.EXTRA_CONTACT_NAME).orEmpty()
+      val dir = CallDirection.safeValueOf(intent.getStringExtra(CallRecorderService.EXTRA_CALL_DIRECTION))
+      CallRecorderService.startRecording(this, phone, name, dir)
     }
   }
 }

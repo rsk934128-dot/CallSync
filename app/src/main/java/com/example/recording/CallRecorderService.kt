@@ -96,14 +96,28 @@ class CallRecorderService : Service() {
     }
 
     val notification = buildRecordingNotification(phoneNumber)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      startForeground(
-        NOTIFICATION_ID,
-        notification,
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-      )
-    } else {
-      startForeground(NOTIFICATION_ID, notification)
+    val foregroundStarted =
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          startForeground(
+            NOTIFICATION_ID,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+          )
+        } else {
+          startForeground(NOTIFICATION_ID, notification)
+        }
+        true
+      } catch (e: Exception) {
+        Log.w(TAG, "Background microphone FGS blocked by OS: ${e.message}")
+        false
+      }
+
+    if (!foregroundStarted) {
+      postTapToRecordNotification(this, phoneNumber, contactName, direction)
+      RecorderStateHolder.onStopped("ব্যাকগ্রাউন্ড মাইক্রোফোন ব্লক হয়েছে — নোটিফিকেশনে ট্যাপ করে রেকর্ড চালু করুন")
+      stopSelf()
+      return
     }
 
     val dir = File(filesDir, "recordings").apply { mkdirs() }
@@ -113,6 +127,7 @@ class CallRecorderService : Service() {
 
     val started =
       tryStartMediaRecorder(file, MediaRecorder.AudioSource.VOICE_COMMUNICATION, quality.bitRate, quality.sampleRate)
+        || tryStartMediaRecorder(file, MediaRecorder.AudioSource.VOICE_RECOGNITION, quality.bitRate, quality.sampleRate)
         || tryStartMediaRecorder(file, MediaRecorder.AudioSource.MIC, quality.bitRate, quality.sampleRate)
 
     if (!started) {
@@ -357,6 +372,8 @@ class CallRecorderService : Service() {
     const val EXTRA_PHONE_NUMBER = "extra_phone_number"
     const val EXTRA_CONTACT_NAME = "extra_contact_name"
     const val EXTRA_CALL_DIRECTION = "extra_call_direction"
+    const val EXTRA_AUTO_START_FROM_NOTIF = "extra_auto_start_from_notif"
+    private const val TAP_PROMPT_NOTIFICATION_ID = 4013
 
     fun startRecording(
       context: Context,
@@ -364,22 +381,88 @@ class CallRecorderService : Service() {
       contactName: String = "",
       direction: CallDirection = CallDirection.MANUAL,
     ) {
+      val appCtx = context.applicationContext
       val intent =
-        Intent(context, CallRecorderService::class.java).apply {
+        Intent(appCtx, CallRecorderService::class.java).apply {
           action = ACTION_START
           putExtra(EXTRA_PHONE_NUMBER, phoneNumber)
           putExtra(EXTRA_CONTACT_NAME, contactName)
           putExtra(EXTRA_CALL_DIRECTION, direction.name)
         }
-      ContextCompat.startForegroundService(context, intent)
+      try {
+        ContextCompat.startForegroundService(appCtx, intent)
+      } catch (e: Exception) {
+        Log.w(TAG, "startForegroundService failed from background: ${e.message}")
+        postTapToRecordNotification(appCtx, phoneNumber, contactName, direction)
+      }
     }
 
     fun stopRecording(context: Context) {
+      val appCtx = context.applicationContext
+      val manager = appCtx.getSystemService(NotificationManager::class.java)
+      manager?.cancel(TAP_PROMPT_NOTIFICATION_ID)
+      if (!RecorderStateHolder.state.value.activeRecording) return
       val intent =
-        Intent(context, CallRecorderService::class.java).apply {
+        Intent(appCtx, CallRecorderService::class.java).apply {
           action = ACTION_STOP
         }
-      context.startService(intent)
+      try {
+        appCtx.startService(intent)
+      } catch (e: Exception) {
+        Log.w(TAG, "stopRecording startService skipped: ${e.message}")
+      }
+    }
+
+    private fun postTapToRecordNotification(
+      context: Context,
+      phoneNumber: String,
+      contactName: String,
+      direction: CallDirection,
+    ) {
+      val hasPostNotif =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+          ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+      if (!hasPostNotif) return
+
+      val manager = context.getSystemService(NotificationManager::class.java) ?: return
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val channel =
+          NotificationChannel(
+            CHANNEL_ID,
+            context.getString(R.string.notification_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+          )
+        manager.createNotificationChannel(channel)
+      }
+
+      val tapIntent =
+        Intent(context, MainActivity::class.java).apply {
+          flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+          putExtra(EXTRA_AUTO_START_FROM_NOTIF, true)
+          putExtra(EXTRA_PHONE_NUMBER, phoneNumber)
+          putExtra(EXTRA_CONTACT_NAME, contactName)
+          putExtra(EXTRA_CALL_DIRECTION, direction.name)
+        }
+      val pendingIntent =
+        PendingIntent.getActivity(
+          context,
+          4013,
+          tapIntent,
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+      val notification =
+        NotificationCompat.Builder(context, CHANNEL_ID)
+          .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+          .setContentTitle(context.getString(R.string.notification_tap_record_title))
+          .setContentText("$phoneNumber • ${context.getString(R.string.notification_tap_record_text)}")
+          .setPriority(NotificationCompat.PRIORITY_HIGH)
+          .setAutoCancel(true)
+          .setContentIntent(pendingIntent)
+          .build()
+
+      manager.notify(TAP_PROMPT_NOTIFICATION_ID, notification)
     }
   }
 }

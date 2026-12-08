@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.update
 
 data class LiveRecorderState(
   val activeRecording: Boolean = false,
+  val monitorActive: Boolean = false,
   val elapsedSeconds: Long = 0L,
   val amplitude: Float = 0f,
   val phoneNumber: String = "",
@@ -20,10 +21,15 @@ object RecorderStateHolder {
   private val _state = MutableStateFlow(LiveRecorderState())
   val state: StateFlow<LiveRecorderState> = _state.asStateFlow()
 
+  fun setMonitorActive(active: Boolean) {
+    _state.update { it.copy(monitorActive = active) }
+  }
+
   fun onStarted(phoneNumber: String, contactName: String, direction: CallDirection) {
-    _state.value =
+    _state.update {
       LiveRecorderState(
         activeRecording = true,
+        monitorActive = it.monitorActive,
         elapsedSeconds = 0L,
         amplitude = 0.08f,
         phoneNumber = phoneNumber,
@@ -31,6 +37,7 @@ object RecorderStateHolder {
         callDirection = direction,
         statusMessage = null,
       )
+    }
   }
 
   fun onTick(elapsedSeconds: Long, normalizedAmplitude: Float) {
@@ -43,7 +50,13 @@ object RecorderStateHolder {
   }
 
   fun onStopped(message: String? = null) {
-    _state.value = LiveRecorderState(activeRecording = false, statusMessage = message)
+    _state.update {
+      LiveRecorderState(
+        activeRecording = false,
+        monitorActive = it.monitorActive,
+        statusMessage = message,
+      )
+    }
   }
 
   fun clearMessage() {

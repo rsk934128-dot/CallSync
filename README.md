@@ -50,42 +50,14 @@
 
 ---
 
-## Vercel ওয়েবসাইট হোস্টিং ইন্টিগ্রেশন
+## Vercel ওয়েবসাইট ও PWABuilder পোর্টাল (`https://callsync-ten.vercel.app/`)
 
-আপনার ওয়েবসাইট যদি **Vercel**-এ হোস্ট করা থাকে, তবে আপনার Next.js প্রজেক্টে `app/api/call-recordings/route.ts` তৈরি করে ডিপ্লয় করুন:
+এই রিপোজিটরিতেই সরাসরি Vercel-এ ডিপ্লয় করার জন্য একটি **PWABuilder-রেডি ওয়েবসাইট** (`/web/`) এবং সার্ভারলেস ওয়েবহুক API (`/api/call-recordings.js`, `/api/health.js`) যুক্ত রয়েছে:
 
-```ts
-import { NextRequest, NextResponse } from "next/server";
+- **লাইভ ওয়েবসাইট ও PWA ম্যানিফেস্ট:** `/web/index.html`, `/web/manifest.webmanifest`, `/web/sw.js`, `/web/offline.html`, `192×192` ও `512×512` (`any` + `maskable`) PNG আইকন এবং ডেস্কটপ/মোবাইল স্ক্রিনশট।
+- **API রিসিভার এন্ডপয়েন্ট:** `https://callsync-ten.vercel.app/api/call-recordings` (Android অ্যাপের `multipart/form-data` অডিও আপলোড ও `application/json` পিং টেস্ট স্বয়ংক্রিয়ভাবে গ্রহণ করে; Vercel-এ `BLOB_READ_WRITE_TOKEN` এনভায়রনমেন্ট ভেরিয়েবল দিলে `.m4a` ফাইল Vercel Blob-এ স্থায়ীভাবে সেভ হয়)।
 
-export async function POST(req: NextRequest) {
-  const auth = req.headers.get("authorization");
-  if (process.env.WEBHOOK_SECRET && auth !== `Bearer ${process.env.WEBHOOK_SECRET}`) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const contentType = req.headers.get("content-type") || "";
-  if (contentType.includes("application/json")) {
-    const body = await req.json();
-    return NextResponse.json({ ok: true, event: body.event || "ping" });
-  }
-
-  const form = await req.formData();
-  const audio = form.get("audio") as File | null;
-  const phoneNumber = String(form.get("phoneNumber") || "");
-  const durationSeconds = Number(form.get("durationSeconds") || 0);
-
-  // এখানে Vercel Blob / S3 / ডাটাবেসে audio ফাইল সংরক্ষণ করুন
-  return NextResponse.json({
-    ok: true,
-    fileName: audio?.name || null,
-    size: audio?.size || 0,
-    phoneNumber,
-    durationSeconds,
-  });
-}
-```
-
-> **নোট:** অ্যাপের **ওয়েবসাইট সেটআপ** ট্যাবের ভেতর থেকেও আপনি ১-ট্যাপে এই কোডটি কপি করতে এবং আপনার `https://your-project.vercel.app/api/call-recordings` লিংক টেস্ট করতে পারবেন।
+> **নোট:** অ্যাপের **ওয়েবসাইট সেটআপ** ট্যাবে `https://callsync-ten.vercel.app/api/call-recordings` প্রিসেট হিসেবেই যুক্ত আছে—১-ট্যাপে সেভ ও টেস্ট করতে পারবেন।
 
 ---
 

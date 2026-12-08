@@ -10,4 +10,10 @@
     <string name="notification_channel_desc">কল চলাকালীন অডিও রেকর্ডিংয়ের সক্রিয় অবস্থা দেখায়</string>
     <string name="notification_recording_title">কল রেকর্ডিং চলছে</string>
     <string name="notification_recording_text">অডিও ক্যাপচার ও ওয়েবসাইট সিঙ্কের জন্য প্রস্তুত হচ্ছে</string>
+    <string name="notification_monitor_channel_name">কল মনিটর সার্ভিস</string>
+    <string name="notification_monitor_channel_desc">ডিফল্ট কলিং অ্যাপ থেকে কল শনাক্ত করে অটো-রেকর্ডিং চালু রাখে</string>
+    <string name="notification_monitor_title">CallSync কল মনিটর চালু আছে</string>
+    <string name="notification_monitor_text">ডিফল্ট কল অ্যাপ থেকে কল হলে স্বয়ংক্রিয়ভাবে রেকর্ড হবে</string>
+    <string name="notification_tap_record_title">কল চলছে — রেকর্ড শুরু করতে ট্যাপ করুন</string>
+    <string name="notification_tap_record_text">Android নিরাপত্তা সীমার কারণে ব্যাকগ্রাউন্ড মাইক্রোফোন চালু করতে ট্যাপ করুন</string>
 </resources>

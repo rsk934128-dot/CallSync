@@ -63,6 +63,30 @@ class LocalPrefsStore(context: Context) {
     return num to name
   }
 
+  fun saveDefaultCallDetails(phoneNumber: String, directionName: String) {
+    prefs
+      .edit()
+      .putString(KEY_SCREENED_NUMBER, phoneNumber.trim())
+      .putString(KEY_SCREENED_DIRECTION, directionName)
+      .putLong(KEY_SCREENED_TIME, System.currentTimeMillis())
+      .apply()
+  }
+
+  fun consumeDefaultCallDetails(maxAgeMs: Long = 180_000L): Pair<String, String>? {
+    val ts = prefs.getLong(KEY_SCREENED_TIME, 0L)
+    if (System.currentTimeMillis() - ts > maxAgeMs) return null
+    val num = prefs.getString(KEY_SCREENED_NUMBER, "").orEmpty()
+    val dir = prefs.getString(KEY_SCREENED_DIRECTION, "").orEmpty()
+    if (num.isBlank() && dir.isBlank()) return null
+    prefs
+      .edit()
+      .remove(KEY_SCREENED_NUMBER)
+      .remove(KEY_SCREENED_DIRECTION)
+      .remove(KEY_SCREENED_TIME)
+      .apply()
+    return num to dir
+  }
+
   companion object {
     private const val PREFS_NAME = "callsync_prefs"
     private const val KEY_AUTO_RECORD = "auto_record_calls"
@@ -73,5 +97,8 @@ class LocalPrefsStore(context: Context) {
     private const val KEY_PENDING_NUMBER = "pending_dialed_number"
     private const val KEY_PENDING_NAME = "pending_dialed_name"
     private const val KEY_PENDING_TIME = "pending_dialed_time"
+    private const val KEY_SCREENED_NUMBER = "screened_call_number"
+    private const val KEY_SCREENED_DIRECTION = "screened_call_direction"
+    private const val KEY_SCREENED_TIME = "screened_call_time"
   }
 }
