@@ -1,5 +1,9 @@
 package com.example.ui.auth
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneInTalk
@@ -34,6 +39,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,6 +78,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val credentialManager = remember(context) { CredentialManager.create(context) }
+  val appSha1 = remember(context) { getAppSigningSha1(context) }
 
   var isLoading by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -208,12 +215,45 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
           shape = MaterialTheme.shapes.medium,
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text(
-            text = errorMessage.orEmpty(),
-            color = MaterialTheme.colorScheme.onErrorContainer,
-            style = MaterialTheme.typography.bodyMedium,
+          Column(
             modifier = Modifier.padding(14.dp),
-          )
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = errorMessage.orEmpty(),
+              color = MaterialTheme.colorScheme.onErrorContainer,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+            if (appSha1 != null) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "এই APK-এর SHA-1:\n$appSha1",
+                  color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.88f),
+                  style = MaterialTheme.typography.labelSmall,
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                  onClick = {
+                    val clipboard =
+                      context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("APK SHA-1", appSha1))
+                    Toast.makeText(context, "SHA-1 কপি করা হয়েছে", Toast.LENGTH_SHORT).show()
+                  },
+                  modifier = Modifier.minimumInteractiveComponentSize().testTag("copy_sha1_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = "SHA-1 কপি করুন",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                  )
+                }
+              }
+            }
+          }
         }
       }
 

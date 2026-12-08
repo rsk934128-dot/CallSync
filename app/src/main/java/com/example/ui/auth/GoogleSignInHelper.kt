@@ -2,6 +2,9 @@ package com.example.ui.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -16,11 +19,45 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+private tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }
+
+@Suppress("DEPRECATION")
+fun getAppSigningSha1(context: Context): String? {
+  return try {
+    val pm = context.packageManager
+    val pkg = context.packageName
+    val signatures =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+        val signingInfo = info.signingInfo
+        when {
+          signingInfo == null -> emptyArray()
+          signingInfo.hasMultipleSigners() -> signingInfo.apkContentsSigners
+          else -> signingInfo.signingCertificateHistory
+        }
+      } else {
+        pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures ?: emptyArray()
+      }
+    val certBytes = signatures.firstOrNull()?.toByteArray() ?: return null
+    val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+    digest.joinToString(":") { "%02X".format(it) }
+  } catch (e: Exception) {
+    Log.w("Auth", "Unable to read APK SHA-1: ${e.message}")
+    null
+  }
+}
 
 fun attemptAutoSignIn(
   context: Context,
@@ -49,7 +86,7 @@ fun attemptAutoSignIn(
   val request = GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
   scope.launch {
     try {
-      val cred = credentialManager.getCredential(context, request).credential
+      val cred = credentialManager.getCredential(context.findActivity() ?: context, request).credential
       if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
         val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
         Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -82,7 +119,7 @@ fun onGoogleSignInClicked(
   val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
   scope.launch {
     try {
-      val activity = context as? Activity
+      val activity = context.findActivity()
       val cred = credentialManager.getCredential(activity ?: context, request).credential
       if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
         val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
