@@ -60,6 +60,10 @@ const endpointCodeEl = document.getElementById("webhookEndpointCode");
 const copyEndpointBtn = document.getElementById("copyEndpointBtn");
 const quickPingBtn = document.getElementById("quickPingBtn");
 const installPwaBtn = document.getElementById("installPwaBtn");
+const pwabuilderInstallBtn = document.getElementById("pwabuilderInstallBtn");
+const mobileBottomNav = document.getElementById("mobileBottomNav");
+const chkManifestBadge = document.getElementById("chkManifestBadge");
+const chkManifestText = document.getElementById("chkManifestText");
 const refreshFeedBtn = document.getElementById("refreshFeedBtn");
 const testUploadForm = document.getElementById("testUploadForm");
 const sendJsonPingBtn = document.getElementById("sendJsonPingBtn");
@@ -146,6 +150,9 @@ const selectedRecordingIds = new Set();
 let batchTagDrawerOpen = false;
 let batchDraftTags = [];
 let batchBusy = false;
+let lastVisibleRecIds = new Set();
+let activePlayingRec = null;
+let triedChunkFallback = false;
 
 const localAudioPreviews = new Map();
 const cloudAudioUrlCache = new Map();
@@ -259,10 +266,15 @@ function base64ToUint8Array(base64Str) {
   return bytes;
 }
 
-async function resolveCloudAudioSource(recording) {
+async function resolveCloudAudioSource(recording, options = {}) {
+  const { forceChunks = false } = options;
   if (!currentUser || !recording) return null;
-  if (recording.audioUrl) {
-    return { src: recording.audioUrl, fileName: recording.fileName || "recording.m4a" };
+  if (recording.audioUrl && !forceChunks) {
+    return {
+      src: recording.audioUrl,
+      fileName: recording.fileName || "recording.m4a",
+      sourceKind: "url",
+    };
   }
   const cached = cloudAudioUrlCache.get(recording.id);
   if (cached) {
@@ -488,6 +500,7 @@ function renderCloudRecordings() {
   updateBatchSelectionBar();
 
   if (filtered.length === 0) {
+    lastVisibleRecIds = new Set();
     cloudRecordingsList.innerHTML =
       cloudRecordings.length === 0
         ? '<div class="empty-feed">এই অ্যাকাউন্টে এখনো কোনো মোবাইল কল রেকর্ডিং আসেনি। CallSync অ্যাপ দিয়ে কল রেকর্ড করুন!</div>'
@@ -516,6 +529,7 @@ function renderCloudRecordings() {
     ...cloudRecordings.flatMap((r) => sanitizeTagsList(r.tags)),
   ]);
 
+  let enterIdx = 0;
   cloudRecordingsList.innerHTML = filtered
     .map((rec) => {
       const displayTitle = rec.contactName || rec.phoneNumber || "অজানা নম্বর";
@@ -527,9 +541,15 @@ function renderCloudRecordings() {
       const notesHtml = rec.notes ? highlightText(rec.notes) : "";
       const isEditing = draftEdit && draftEdit.id === rec.id;
       const isSelected = selectedRecordingIds.has(rec.id);
+      const isEntering = !lastVisibleRecIds.has(rec.id);
+      const enterDelayMs = isEntering ? Math.min(enterIdx++, 8) * 38 : 0;
 
       return `
-        <article class="rec-card ${isSelected ? "is-selected" : ""}" data-rec-id="${escapeHtml(rec.id)}">
+        <article class="rec-card ${isSelected ? "is-selected" : ""} ${
+        isEntering ? "rec-card-enter" : ""
+      }" ${isEntering ? `style="--enter-delay:${enterDelayMs}ms;"` : ""} data-rec-id="${escapeHtml(
+        rec.id
+      )}">
           <div class="rec-card-head">
             <div class="rec-card-head-left">
               <label class="rec-select-label" title="সিলেক্ট করুন">
@@ -557,9 +577,19 @@ function renderCloudRecordings() {
 
           <div class="feed-sub" style="font-family:var(--font-mono);font-size:0.78rem;">
             ${escapeHtml(rec.fileName || "recording.m4a")} • ${
-              hasAudio ? "অডিও প্লে করার জন্য প্রস্তুত" : "শুধু মেটাডাটা (অডিও ক্লাউডে নেই)"
+              hasAudio
+                ? "ফোনে গোপন ভল্টে + ওয়েবসাইটে শোনার জন্য প্রস্তুত ✓"
+                : "ফোনে গোপন ভল্টে আছে • ওয়েবে সিঙ্ক অপেক্ষমাণ"
             }
           </div>
+
+          ${
+            rec.serverResponse && String(rec.serverResponse).includes("Android")
+              ? `<div class="feed-sub" style="color:var(--amber);font-size:0.8rem;">⚠ ${escapeHtml(
+                  rec.serverResponse
+                )}</div>`
+              : ""
+          }
 
           ${
             recTags.length > 0
@@ -661,6 +691,7 @@ function renderCloudRecordings() {
       `;
     })
     .join("");
+  lastVisibleRecIds = new Set(filtered.map((r) => r.id));
 }
 
 function subscribeUserRecordings(user) {
@@ -735,6 +766,7 @@ function updateAuthUI(user) {
     }
     cloudRecordings = [];
     lastFilteredRecordings = [];
+    lastVisibleRecIds = new Set();
     selectedRecordingIds.clear();
     batchTagDrawerOpen = false;
     batchDraftTags = [];
@@ -866,6 +898,25 @@ cloudMainAudio?.addEventListener("pause", () => {
 cloudMainAudio?.addEventListener("ended", () => {
   nowPlayingBar?.classList.remove("is-playing");
   if (nowPlayingBadge) nowPlayingBadge.textContent = "সম্পন্ন";
+});
+
+cloudMainAudio?.addEventListener("error", async () => {
+  if (activePlayingRec && !triedChunkFallback) {
+    triedChunkFallback = true;
+    try {
+      const chunkSource = await resolveCloudAudioSource(activePlayingRec, { forceChunks: true });
+      if (chunkSource && cloudMainAudio) {
+        cloudMainAudio.src = chunkSource.src;
+        cloudMainAudio.play().catch(() => {});
+        return;
+      }
+    } catch {
+      // Fall through to error toast
+    }
+  }
+  nowPlayingBar?.classList.remove("is-playing");
+  if (nowPlayingBadge) nowPlayingBadge.textContent = "ত্রুটি";
+  showToast("অডিও প্লে করা যায়নি — ব্রাউজার বা নেটওয়ার্ক যাচাই করুন");
 });
 
 closeNowPlayingBtn?.addEventListener("click", () => {
@@ -1361,6 +1412,8 @@ cloudRecordingsList?.addEventListener("click", async (e) => {
         nowPlayingDownloadLink.classList.remove("hidden");
       }
       revealNowPlayingBar();
+      activePlayingRec = rec;
+      triedChunkFallback = resolved.sourceKind !== "url";
       if (cloudMainAudio) {
         cloudMainAudio.src = resolved.src;
         cloudMainAudio.play().catch(() => {});
@@ -1441,6 +1494,12 @@ cloudRecordingsList?.addEventListener("click", async (e) => {
       showToast(`মুছে ফেলা যায়নি: ${err.message}`);
       btn.disabled = false;
     }
+  }
+});
+
+cloudRecordingsList?.addEventListener("animationend", (e) => {
+  if (e.animationName === "recCardFadeIn") {
+    e.target.closest(".rec-card")?.classList.remove("rec-card-enter");
   }
 });
 
@@ -1547,21 +1606,26 @@ if ("serviceWorker" in navigator) {
   chkSwText.textContent = "এই ব্রাউজারে Service Worker সমর্থিত নয়";
 }
 
+// Validate Web App Manifest for PWABuilder diagnostics
+fetch("/manifest.webmanifest")
+  .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+  .then((manifest) => {
+    if (chkManifestBadge) chkManifestBadge.textContent = "✓";
+    if (chkManifestText) {
+      const iconCount = Array.isArray(manifest.icons) ? manifest.icons.length : 0;
+      const shotCount = Array.isArray(manifest.screenshots) ? manifest.screenshots.length : 0;
+      chkManifestText.textContent = `ভ্যালিড Manifest ✓ (${iconCount}টি আইকন, ${shotCount}টি স্ক্রিনশট, standalone মোড)`;
+    }
+  })
+  .catch(() => {
+    if (chkManifestBadge) {
+      chkManifestBadge.textContent = "!";
+      chkManifestBadge.classList.add("pending");
+    }
+  });
+
 // PWA Install Prompt handling
-window.addEventListener("beforeinstallprompt", (e) => {
-  e.preventDefault();
-  deferredInstallPrompt = e;
-  if (installPwaBtn) {
-    installPwaBtn.textContent = "অ্যাপ ইনস্টল করুন";
-  }
-});
-
-window.addEventListener("appinstalled", () => {
-  deferredInstallPrompt = null;
-  showToast("CallSync PWA সফলভাবে ইনস্টল হয়েছে!");
-});
-
-installPwaBtn?.addEventListener("click", async () => {
+async function triggerPwaInstall() {
   if (deferredInstallPrompt) {
     deferredInstallPrompt.prompt();
     const choice = await deferredInstallPrompt.userChoice;
@@ -1571,13 +1635,74 @@ installPwaBtn?.addEventListener("click", async () => {
     deferredInstallPrompt = null;
     return;
   }
+  const isStandalone =
+    window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone;
+  if (isStandalone) {
+    showToast("CallSync ইতিমধ্যেই অ্যাপ মোডে চলছে ✓");
+    return;
+  }
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
   if (isIos) {
     showToast("iOS Safari-তে Share → Add to Home Screen চাপুন");
   } else {
     showToast("ব্রাউজার মেনু থেকে 'Install app' / 'Add to Home screen' ব্যবহার করুন");
   }
+}
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (installPwaBtn) {
+    installPwaBtn.textContent = "অ্যাপ ইনস্টল";
+  }
+  if (pwabuilderInstallBtn) {
+    pwabuilderInstallBtn.textContent = "এখনই অ্যাপ ইনস্টল করুন";
+  }
 });
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  showToast("CallSync PWA সফলভাবে ইনস্টল হয়েছে!");
+});
+
+installPwaBtn?.addEventListener("click", triggerPwaInstall);
+pwabuilderInstallBtn?.addEventListener("click", triggerPwaInstall);
+
+// Highlight active section in Mobile Bottom Navigation
+if (mobileBottomNav) {
+  const navLinks = Array.from(mobileBottomNav.querySelectorAll(".mobile-nav-item"));
+  const setActiveMobileNav = (targetId) => {
+    navLinks.forEach((link) => {
+      link.classList.toggle("active", link.dataset.navTarget === targetId);
+    });
+  };
+
+  mobileBottomNav.addEventListener("click", (e) => {
+    const link = e.target.closest(".mobile-nav-item");
+    if (link?.dataset.navTarget) {
+      setActiveMobileNav(link.dataset.navTarget);
+    }
+  });
+
+  if ("IntersectionObserver" in window) {
+    const sectionIds = ["top", "cloud-vault", "dashboard", "pwabuilder"];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+        if (visible[0]?.target?.id) {
+          setActiveMobileNav(visible[0].target.id);
+        }
+      },
+      { rootMargin: "-25% 0px -55% 0px", threshold: [0.1, 0.35] }
+    );
+    sectionIds.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    });
+  }
+}
 
 copyEndpointBtn?.addEventListener("click", async () => {
   try {

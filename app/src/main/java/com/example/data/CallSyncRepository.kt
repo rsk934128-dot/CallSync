@@ -19,8 +19,12 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.snapshots
 import android.util.Base64
+import com.example.recording.HiddenVaultStorage
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -410,6 +414,83 @@ class CallSyncRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun downloadCloudAudioToVault(
+    context: Context,
+    userId: String,
+    recording: CallRecording,
+  ): Result<File> {
+    val docPath = "users/$userId/recordings/${recording.id}/audio_chunks"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user read blocked" }
+      val targetFile =
+        HiddenVaultStorage.createCloudCacheVaultFile(context, recording.id, recording.fileName)
+      if (targetFile.exists() && targetFile.length() > 0L) {
+        return Result.success(targetFile)
+      }
+
+      if (recording.audioUrl.isNotBlank()) {
+        val downloaded =
+          withContext(Dispatchers.IO) {
+            try {
+              val conn =
+                (URL(recording.audioUrl).openConnection() as HttpURLConnection).apply {
+                  connectTimeout = 15_000
+                  readTimeout = 30_000
+                }
+              conn.inputStream.use { input ->
+                FileOutputStream(targetFile).use { out -> input.copyTo(out) }
+              }
+              targetFile.exists() && targetFile.length() > 0L
+            } catch (_: Exception) {
+              targetFile.delete()
+              false
+            }
+          }
+        if (downloaded) {
+          return Result.success(targetFile)
+        }
+      }
+
+      val chunkDocs =
+        db.collection("users")
+          .document(userId)
+          .collection("recordings")
+          .document(recording.id)
+          .collection("audio_chunks")
+          .get()
+          .await()
+          .documents
+          .sortedBy { (it.getLong("chunkIndex") ?: 0L) }
+
+      if (chunkDocs.isEmpty()) {
+        return Result.failure(IllegalStateException("ক্লাউডে এই রেকর্ডিংয়ের অডিও পাওয়া যায়নি"))
+      }
+
+      withContext(Dispatchers.IO) {
+        FileOutputStream(targetFile).use { out ->
+          for (chunk in chunkDocs) {
+            val b64 = chunk.getString("dataBase64").orEmpty()
+            if (b64.isNotEmpty()) {
+              out.write(Base64.decode(b64, Base64.DEFAULT))
+            }
+          }
+        }
+      }
+
+      if (!targetFile.exists() || targetFile.length() <= 0L) {
+        targetFile.delete()
+        return Result.failure(IllegalStateException("অডিও ফাইল ডিকোড করা যায়নি"))
+      }
+      Result.success(targetFile)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.LIST, docPath)
       Result.failure(e)
     }
   }

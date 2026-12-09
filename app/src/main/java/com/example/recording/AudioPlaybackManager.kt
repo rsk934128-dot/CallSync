@@ -1,7 +1,11 @@
 package com.example.recording
 
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaPlayer
 import java.io.File
+import java.io.FileInputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,6 +18,7 @@ import kotlinx.coroutines.launch
 
 data class PlaybackState(
   val activeRecordingId: String? = null,
+  val loadingRecordingId: String? = null,
   val playing: Boolean = false,
   val positionMs: Int = 0,
   val durationMs: Int = 0,
@@ -27,39 +32,53 @@ class AudioPlaybackManager(private val scope: CoroutineScope) {
   private val _state = MutableStateFlow(PlaybackState())
   val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
-  fun togglePlay(recordingId: String, filePath: String) {
+  fun setLoading(recordingId: String?) {
+    _state.value = _state.value.copy(loadingRecordingId = recordingId, error = null)
+  }
+
+  fun togglePlay(context: Context, recordingId: String, file: File?) {
     val current = _state.value
     if (current.activeRecordingId == recordingId && player != null) {
       val mp = player ?: return
       if (mp.isPlaying) {
         mp.pause()
         progressJob?.cancel()
-        _state.value = current.copy(playing = false, positionMs = mp.currentPosition)
+        _state.value = current.copy(playing = false, loadingRecordingId = null, positionMs = mp.currentPosition)
       } else {
+        ensureSpeakerMediaRouting(context)
         mp.start()
         startProgressLoop()
-        _state.value = current.copy(playing = true)
+        _state.value = current.copy(playing = true, loadingRecordingId = null)
       }
       return
     }
 
     stop()
-    val file = File(filePath)
-    if (!file.exists() || file.length() <= 0L) {
+    if (file == null || !file.exists() || file.length() <= 0L) {
       _state.value =
         PlaybackState(
           activeRecordingId = recordingId,
           playing = false,
-          error = "এই ডিভাইসে অডিও ফাইলটি সংরক্ষিত নেই",
+          error = "এই ডিভাইস বা ক্লাউডে অডিও ফাইলটি পাওয়া যায়নি",
         )
       return
     }
 
     try {
+      ensureSpeakerMediaRouting(context)
       val mp =
         MediaPlayer().apply {
-          setDataSource(file.absolutePath)
+          setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_MEDIA)
+              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+              .build()
+          )
+          FileInputStream(file).use { fis ->
+            setDataSource(fis.fd)
+          }
           prepare()
+          setVolume(1.0f, 1.0f)
           setOnCompletionListener {
             progressJob?.cancel()
             _state.value =
@@ -77,6 +96,7 @@ class AudioPlaybackManager(private val scope: CoroutineScope) {
       _state.value =
         PlaybackState(
           activeRecordingId = recordingId,
+          loadingRecordingId = null,
           playing = true,
           positionMs = 0,
           durationMs = mp.duration.coerceAtLeast(1),
@@ -87,10 +107,21 @@ class AudioPlaybackManager(private val scope: CoroutineScope) {
       _state.value =
         PlaybackState(
           activeRecordingId = recordingId,
+          loadingRecordingId = null,
           playing = false,
           error = e.localizedMessage ?: "অডিও চালু করা যায়নি",
         )
     }
+  }
+
+  fun reportError(recordingId: String, message: String) {
+    _state.value =
+      PlaybackState(
+        activeRecordingId = recordingId,
+        loadingRecordingId = null,
+        playing = false,
+        error = message,
+      )
   }
 
   fun seekTo(positionMs: Int) {
@@ -104,6 +135,15 @@ class AudioPlaybackManager(private val scope: CoroutineScope) {
     progressJob?.cancel()
     releasePlayerOnly()
     _state.value = PlaybackState()
+  }
+
+  private fun ensureSpeakerMediaRouting(context: Context) {
+    try {
+      val audioManager = context.applicationContext.getSystemService(AudioManager::class.java) ?: return
+      if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION || audioManager.mode == AudioManager.MODE_RINGTONE) {
+        audioManager.mode = AudioManager.MODE_NORMAL
+      }
+    } catch (_: Exception) {}
   }
 
   private fun startProgressLoop() {

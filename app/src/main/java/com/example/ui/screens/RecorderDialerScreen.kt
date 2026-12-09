@@ -101,10 +101,12 @@ fun RecorderDialerScreen(
   supportsCallScreeningRole: Boolean,
   hasCallScreeningRole: Boolean,
   isIgnoringBatteryOpt: Boolean,
+  autoSpeakerDuringCall: Boolean,
   onRequestPermissions: () -> Unit,
   onRequestCallScreeningRole: () -> Unit,
   onOpenBatterySettings: () -> Unit,
   onToggleAutoRecord: (Boolean) -> Unit,
+  onToggleAutoSpeaker: (Boolean) -> Unit,
   onStartRecording: (phoneNumber: String, contactName: String) -> Unit,
   onStopRecording: () -> Unit,
   onDialCall: (phoneNumber: String, contactName: String) -> Unit,
@@ -572,6 +574,76 @@ fun RecorderDialerScreen(
             onAction = onOpenBatterySettings,
             testTag = "battery_optimization_button",
           )
+
+          Surface(
+            color = MidnightNavy.copy(alpha = 0.65f),
+            shape = MaterialTheme.shapes.medium,
+            modifier =
+              Modifier.fillMaxWidth()
+                .border(1.dp, SlateBorder.copy(alpha = 0.7f), MaterialTheme.shapes.medium),
+          ) {
+            Row(
+              modifier = Modifier.padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Phone,
+                contentDescription = null,
+                tint = if (autoSpeakerDuringCall) EmeraldBright else CyanSecondary,
+                modifier = Modifier.size(22.dp),
+              )
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "কল স্পিকার অ্যাসিস্ট (স্পষ্ট ভয়েস)",
+                  style = MaterialTheme.typography.labelLarge,
+                )
+                Text(
+                  text =
+                    "Android 10+ ফোনে কল চলাকালে অপর পাশের ভয়েস স্পষ্ট রেকর্ড করতে স্বয়ংক্রিয়ভাবে লাউডস্পিকার চালু রাখে।",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = autoSpeakerDuringCall,
+                onCheckedChange = onToggleAutoSpeaker,
+                modifier = Modifier.testTag("auto_speaker_switch"),
+                colors =
+                  SwitchDefaults.colors(
+                    checkedThumbColor = MidnightNavy,
+                    checkedTrackColor = EmeraldPrimary,
+                  ),
+              )
+            }
+          }
+
+          Surface(
+            color = EmeraldContainer.copy(alpha = 0.25f),
+            shape = MaterialTheme.shapes.medium,
+            modifier =
+              Modifier.fillMaxWidth()
+                .border(1.dp, EmeraldBright.copy(alpha = 0.35f), MaterialTheme.shapes.medium),
+          ) {
+            Row(
+              modifier = Modifier.padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Security,
+                contentDescription = null,
+                tint = EmeraldBright,
+                modifier = Modifier.size(20.dp),
+              )
+              Text(
+                text =
+                  "গোপন ফোন মেমোরি ভল্ট (.nomedia): রেকর্ডিংগুলো ফোনের প্রাইভেট মেমোরিতে লুকানো থাকে—গ্যালারি বা মিউজিক অ্যাপে দেখা যাবে না, কিন্তু CallSync অ্যাপ ও ওয়েবসাইট থেকে শোনা যাবে।",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
         }
       }
     }

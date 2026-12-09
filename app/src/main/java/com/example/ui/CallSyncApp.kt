@@ -132,6 +132,7 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
             val databaseId = app.getString(R.string.firestore_database_id)
             val db = FirebaseFirestore.getInstance(databaseId)
             CallSyncViewModel(
+              appContext = app,
               repository = CallSyncRepository(db),
               webhookUploader = WebsiteWebhookUploader(),
               prefsStore = LocalPrefsStore(app),
@@ -148,6 +149,7 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
   val logsState by vm.uploadLogsState.collectAsStateWithLifecycle()
   val liveState by vm.liveRecorderState.collectAsStateWithLifecycle()
   val playbackState by vm.playbackState.collectAsStateWithLifecycle()
+  val autoSpeakerDuringCall by vm.autoSpeakerDuringCall.collectAsStateWithLifecycle()
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val uploadingIds by vm.uploadingIds.collectAsStateWithLifecycle()
   val isTestingWebhook by vm.isTestingWebhook.collectAsStateWithLifecycle()
@@ -370,6 +372,7 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
                 supportsCallScreeningRole = supportsCallScreeningRole,
                 hasCallScreeningRole = hasCallScreeningRole,
                 isIgnoringBatteryOpt = isIgnoringBatteryOpt,
+                autoSpeakerDuringCall = autoSpeakerDuringCall,
                 onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
                 onRequestCallScreeningRole = {
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && roleManager != null) {
@@ -384,6 +387,7 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
                   )
                 },
                 onToggleAutoRecord = { vm.toggleAutoRecordQuick(it) },
+                onToggleAutoSpeaker = { vm.toggleAutoSpeakerDuringCall(it) },
                 onStartRecording = { num, name -> vm.startManualRecording(context, num, name) },
                 onStopRecording = { vm.stopRecording(context) },
                 onDialCall = { num, name -> vm.dialNumber(context, num, name) },

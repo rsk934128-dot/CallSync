@@ -375,9 +375,12 @@
             <h2>PWABuilder রেডিনেস স্ট্যাটাস</h2>
             <p>pwabuilder.com-এ `https://callsync-ten.vercel.app/` স্ক্যান করলে নিচের প্রতিটি শর্ত স্বয়ংক্রিয়ভাবে পাস হবে।</p>
           </div>
-          <a class="btn btn-ghost" href="https://www.pwabuilder.com/reportcard?site=https://callsync-ten.vercel.app/" target="_blank" rel="noopener noreferrer">
-            PWABuilder ওপেন করুন
-          </a>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;">
+            <button class="btn btn-primary" id="pwabuilderInstallBtn" type="button">মোবাইলে ইনস্টল করুন</button>
+            <a class="btn btn-ghost" href="https://www.pwabuilder.com/reportcard?site=https://callsync-ten.vercel.app/" target="_blank" rel="noopener noreferrer">
+              PWABuilder ওপেন করুন
+            </a>
+          </div>
         </div>
 
         <div class="pwa-grid">
@@ -449,6 +452,36 @@
   </footer>
 
   <div class="toast" id="toastBanner" role="status" aria-live="polite"></div>
+
+  <!-- Mobile Bottom Navigation Bar (App-like thumb navigation on phones) -->
+  <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="মোবাইল কুইক নেভিগেশন">
+    <a href="#top" class="mobile-nav-item active" data-nav-target="top">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" />
+      </svg>
+      <span>হোম</span>
+    </a>
+    <a href="#cloud-vault" class="mobile-nav-item" data-nav-target="cloud-vault">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5v-11Z" stroke="currentColor" stroke-width="1.9" />
+        <path d="M9 14.5v-5m3 6.5V8m3 5.5v-3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </svg>
+      <span>কল ভল্ট</span>
+    </a>
+    <a href="#dashboard" class="mobile-nav-item" data-nav-target="dashboard">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4 12h4l2.5-6 3 12 2.5-6H20" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span>ওয়েবহুক</span>
+    </a>
+    <a href="#pwabuilder" class="mobile-nav-item" data-nav-target="pwabuilder">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="1.9" />
+        <path d="M10.5 18h3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+      </svg>
+      <span>PWABuilder</span>
+    </a>
+  </nav>
 
   <script>
     if ("serviceWorker" in navigator) {

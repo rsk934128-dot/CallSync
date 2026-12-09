@@ -17,6 +17,7 @@ import com.example.model.UserConfig
 import com.example.model.WebhookLog
 import com.example.recording.AudioPlaybackManager
 import com.example.recording.CallRecorderService
+import com.example.recording.HiddenVaultStorage
 import com.example.recording.LiveRecorderState
 import com.example.recording.PlaybackState
 import com.example.recording.RecorderStateHolder
@@ -33,6 +34,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 sealed interface UiState<out T> {
   data object Loading : UiState<Nothing>
@@ -41,6 +44,7 @@ sealed interface UiState<out T> {
 }
 
 class CallSyncViewModel(
+  appContext: Context,
   private val repository: CallSyncRepository,
   private val webhookUploader: WebsiteWebhookUploader,
   private val prefsStore: LocalPrefsStore,
@@ -49,9 +53,13 @@ class CallSyncViewModel(
   userDisplayName: String,
 ) : ViewModel() {
 
+  private val appContext = appContext.applicationContext
   private val playbackManager = AudioPlaybackManager(viewModelScope)
   val playbackState: StateFlow<PlaybackState> = playbackManager.state
   val liveRecorderState: StateFlow<LiveRecorderState> = RecorderStateHolder.state
+
+  private val _autoSpeakerDuringCall = MutableStateFlow(prefsStore.autoSpeakerDuringCall)
+  val autoSpeakerDuringCall: StateFlow<Boolean> = _autoSpeakerDuringCall.asStateFlow()
 
   private val _actionMessage = MutableStateFlow<String?>(null)
   val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
@@ -64,6 +72,9 @@ class CallSyncViewModel(
 
   private val _lastTestResult = MutableStateFlow<String?>(null)
   val lastTestResult: StateFlow<String?> = _lastTestResult.asStateFlow()
+
+  private val cloudSyncMutex = Mutex()
+  private val autoSyncedAttemptIds = HashSet<String>()
 
   val userConfigState: StateFlow<UiState<UserConfig?>> =
     repository
@@ -97,6 +108,7 @@ class CallSyncViewModel(
   val recordingsState: StateFlow<UiState<List<CallRecording>>> =
     repository
       .observeRecordings(currentUserId)
+      .onEach { list -> autoSyncMissingCloudChunks(list) }
       .map<List<CallRecording>, UiState<List<CallRecording>>> { UiState.Success(it) }
       .catch { error ->
         val firestoreError =
@@ -140,6 +152,38 @@ class CallSyncViewModel(
     }
   }
 
+  private fun autoSyncMissingCloudChunks(recordings: List<CallRecording>) {
+    val candidates =
+      recordings.filter { rec ->
+        rec.id.isNotBlank() &&
+          rec.audioChunkCount == 0L &&
+          rec.audioUrl.isBlank() &&
+          !autoSyncedAttemptIds.contains(rec.id)
+      }
+    if (candidates.isEmpty()) return
+
+    viewModelScope.launch {
+      cloudSyncMutex.withLock {
+        for (rec in candidates) {
+          if (autoSyncedAttemptIds.contains(rec.id)) continue
+          val localFile =
+            HiddenVaultStorage.resolvePlayableFile(
+              context = appContext,
+              localFilePath = rec.localFilePath,
+              recordingId = rec.id,
+              fileName = rec.fileName,
+            ) ?: continue
+          autoSyncedAttemptIds.add(rec.id)
+          repository.syncRecordingAudioChunks(
+            userId = currentUserId,
+            recordingId = rec.id,
+            file = localFile,
+          )
+        }
+      }
+    }
+  }
+
   fun dialNumber(context: Context, phoneNumber: String, contactName: String) {
     val cleanNumber = phoneNumber.trim()
     if (cleanNumber.isBlank()) {
@@ -174,7 +218,37 @@ class CallSyncViewModel(
   }
 
   fun togglePlay(recording: CallRecording) {
-    playbackManager.togglePlay(recording.id, recording.localFilePath)
+    val localFile =
+      HiddenVaultStorage.resolvePlayableFile(
+        context = appContext,
+        localFilePath = recording.localFilePath,
+        recordingId = recording.id,
+        fileName = recording.fileName,
+      )
+    if (localFile != null) {
+      playbackManager.togglePlay(appContext, recording.id, localFile)
+      return
+    }
+
+    if (recording.audioUrl.isNotBlank() || recording.audioChunkCount > 0L) {
+      playbackManager.setLoading(recording.id)
+      viewModelScope.launch {
+        val result = repository.downloadCloudAudioToVault(appContext, currentUserId, recording)
+        result
+          .onSuccess { cachedVaultFile ->
+            playbackManager.togglePlay(appContext, recording.id, cachedVaultFile)
+          }
+          .onFailure { err ->
+            playbackManager.reportError(
+              recording.id,
+              err.localizedMessage ?: "ক্লাউড থেকে অডিও নামানো যায়নি",
+            )
+          }
+      }
+      return
+    }
+
+    playbackManager.togglePlay(appContext, recording.id, null)
   }
 
   fun seekAudio(positionMs: Int) {
@@ -183,14 +257,47 @@ class CallSyncViewModel(
 
   fun uploadRecordingToWebsite(recording: CallRecording) {
     val targetUrl = prefsStore.webhookUrl.trim()
-    if (!WebsiteWebhookUploader.isValidHttpUrl(targetUrl)) {
-      _actionMessage.value = "প্রথমে 'ওয়েবসাইট সেটআপ' ট্যাবে গিয়ে একটি সঠিক URL সেভ করুন"
-      return
-    }
     if (recording.id.isBlank()) return
+
+    val localFile =
+      HiddenVaultStorage.resolvePlayableFile(
+        context = appContext,
+        localFilePath = recording.localFilePath,
+        recordingId = recording.id,
+        fileName = recording.fileName,
+      )
 
     viewModelScope.launch {
       _uploadingIds.update { it + recording.id }
+
+      if (localFile == null || !localFile.exists() || localFile.length() <= 0L) {
+        _uploadingIds.update { it - recording.id }
+        _actionMessage.value = "এই ডিভাইসের গোপন ভল্টে অডিও ফাইল পাওয়া যায়নি"
+        return@launch
+      }
+
+      if (recording.audioChunkCount == 0L) {
+        val chunkRes =
+          repository.syncRecordingAudioChunks(
+            userId = currentUserId,
+            recordingId = recording.id,
+            file = localFile,
+          )
+        if (!WebsiteWebhookUploader.isValidHttpUrl(targetUrl)) {
+          _uploadingIds.update { it - recording.id }
+          _actionMessage.value =
+            if (chunkRes.isSuccess) "অডিও ওয়েবসাইট ক্লাউড ভল্টে সিঙ্ক হয়েছে ✓"
+            else chunkRes.exceptionOrNull()?.localizedMessage ?: "ক্লাউড সিঙ্ক ব্যর্থ হয়েছে"
+          return@launch
+        }
+      }
+
+      if (!WebsiteWebhookUploader.isValidHttpUrl(targetUrl)) {
+        _uploadingIds.update { it - recording.id }
+        _actionMessage.value = "অডিও ওয়েবসাইট ভল্টে আছে (ওয়েবহুকের জন্য 'ওয়েবসাইট সেটআপ' দেখুন)"
+        return@launch
+      }
+
       repository.updateRecordingUploadStatus(
         userId = currentUserId,
         recordingId = recording.id,
@@ -200,15 +307,6 @@ class CallSyncViewModel(
         serverResponse = "ওয়েবসাইটে পাঠানো হচ্ছে...",
         uploadedAtEpochMs = 0L,
       )
-
-      val localFile = File(recording.localFilePath)
-      if (recording.audioChunkCount == 0L && localFile.exists() && localFile.length() > 0L) {
-        repository.syncRecordingAudioChunks(
-          userId = currentUserId,
-          recordingId = recording.id,
-          file = localFile,
-        )
-      }
 
       val outcome =
         webhookUploader.uploadRecording(
@@ -251,24 +349,21 @@ class CallSyncViewModel(
         if (outcome.success) {
           "রেকর্ডিং সফলভাবে ওয়েবসাইটে পাঠানো হয়েছে (HTTP ${outcome.httpCode})"
         } else {
-          "পাঠানো যায়নি: ${outcome.message}"
+          "ওয়েব ক্লাউডে আছে, তবে ওয়েবহুক ব্যর্থ: ${outcome.message}"
         }
     }
   }
 
   fun uploadAllPending(recordings: List<CallRecording>) {
-    val targetUrl = prefsStore.webhookUrl.trim()
-    if (!WebsiteWebhookUploader.isValidHttpUrl(targetUrl)) {
-      _actionMessage.value = "প্রথমে 'ওয়েবসাইট সেটআপ' ট্যাবে গিয়ে URL সেভ করুন"
-      return
-    }
     val pending =
       recordings.filter {
         val status = UploadStatus.safeValueOf(it.uploadStatus)
-        status == UploadStatus.PENDING || status == UploadStatus.FAILED
+        status == UploadStatus.PENDING ||
+          status == UploadStatus.FAILED ||
+          (it.audioChunkCount == 0L && it.audioUrl.isBlank())
       }
     if (pending.isEmpty()) {
-      _actionMessage.value = "পাঠানোর মতো কোনো অপেক্ষমাণ রেকর্ডিং নেই"
+      _actionMessage.value = "সিঙ্ক করার মতো কোনো অপেক্ষমাণ রেকর্ডিং নেই"
       return
     }
     pending.forEach { uploadRecordingToWebsite(it) }
@@ -294,11 +389,7 @@ class CallSyncViewModel(
       playbackManager.stop()
     }
     viewModelScope.launch {
-      try {
-        if (recording.localFilePath.isNotBlank()) {
-          File(recording.localFilePath).delete()
-        }
-      } catch (_: Exception) {}
+      deleteLocalHiddenCopies(recording)
       val result = repository.deleteRecording(currentUserId, recording.id)
       _actionMessage.value =
         if (result.isSuccess) "রেকর্ডিং মুছে ফেলা হয়েছে"
@@ -323,18 +414,27 @@ class CallSyncViewModel(
       playbackManager.stop()
     }
     viewModelScope.launch {
-      recordings.forEach { rec ->
-        try {
-          if (rec.localFilePath.isNotBlank()) {
-            File(rec.localFilePath).delete()
-          }
-        } catch (_: Exception) {}
-      }
+      recordings.forEach { deleteLocalHiddenCopies(it) }
       val result = repository.batchDeleteRecordings(currentUserId, recordings.map { it.id })
       _actionMessage.value =
         if (result.isSuccess) "${recordings.size}টি রেকর্ডিং মুছে ফেলা হয়েছে"
         else result.exceptionOrNull()?.localizedMessage ?: "ব্যাচ ডিলিট সম্পন্ন করা যায়নি"
     }
+  }
+
+  private fun deleteLocalHiddenCopies(recording: CallRecording) {
+    try {
+      if (recording.localFilePath.isNotBlank()) {
+        File(recording.localFilePath).delete()
+      }
+      HiddenVaultStorage.resolvePlayableFile(
+        context = appContext,
+        localFilePath = recording.localFilePath,
+        recordingId = recording.id,
+        fileName = recording.fileName,
+      )?.delete()
+      HiddenVaultStorage.createCloudCacheVaultFile(appContext, recording.id, recording.fileName).delete()
+    } catch (_: Exception) {}
   }
 
   fun saveWebhookSettings(
@@ -380,6 +480,14 @@ class CallSyncViewModel(
       autoUploadToWebsite = current?.autoUploadToWebsite ?: prefsStore.autoUploadToWebsite,
       audioQuality = AudioQuality.safeValueOf(current?.audioQuality ?: prefsStore.audioQuality.name),
     )
+  }
+
+  fun toggleAutoSpeakerDuringCall(enabled: Boolean) {
+    prefsStore.autoSpeakerDuringCall = enabled
+    _autoSpeakerDuringCall.value = enabled
+    _actionMessage.value =
+      if (enabled) "স্পিকার অ্যাসিস্ট চালু — কল রেকর্ডে উভয় পাশের ভয়েস আরও স্পষ্ট হবে"
+      else "স্পিকার অ্যাসিস্ট বন্ধ করা হয়েছে"
   }
 
   fun testWebhookConnection(webhookUrl: String, authToken: String) {

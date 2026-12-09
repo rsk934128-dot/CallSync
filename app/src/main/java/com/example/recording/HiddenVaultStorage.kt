@@ -1,0 +1,103 @@
+package com.example.recording
+
+import android.content.Context
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class HiddenVaultSummary(
+  val fileCount: Int,
+  val totalBytes: Long,
+)
+
+/**
+ * Stores call recordings inside an app-private hidden vault directory with a .nomedia marker and
+ * non-media extension so Android media scanners, Gallery, and File Manager audio tabs keep files
+ * hidden on phone memory while CallSync and the Cloud Vault can access them seamlessly.
+ */
+object HiddenVaultStorage {
+  private const val HIDDEN_DIR_NAME = ".callsync_hidden_vault"
+  private const val LEGACY_DIR_NAME = "recordings"
+  private const val NOMEDIA_FILE = ".nomedia"
+
+  fun getHiddenVaultDir(context: Context): File {
+    val dir = File(context.applicationContext.filesDir, HIDDEN_DIR_NAME).apply { mkdirs() }
+    ensureNoMediaMarker(dir)
+    val legacyDir = File(context.applicationContext.filesDir, LEGACY_DIR_NAME)
+    if (legacyDir.exists()) {
+      ensureNoMediaMarker(legacyDir)
+    }
+    return dir
+  }
+
+  private fun ensureNoMediaMarker(dir: File) {
+    try {
+      val marker = File(dir, NOMEDIA_FILE)
+      if (!marker.exists()) {
+        marker.createNewFile()
+      }
+    } catch (_: Exception) {}
+  }
+
+  fun createHiddenRecordingFile(context: Context): Pair<File, String> {
+    val dir = getHiddenVaultDir(context)
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val hiddenFile = File(dir, ".cs_$stamp.vault")
+    val displayFileName = "call_$stamp.m4a"
+    return hiddenFile to displayFileName
+  }
+
+  fun createCloudCacheVaultFile(context: Context, recordingId: String, fileName: String): File {
+    val dir = getHiddenVaultDir(context)
+    val safeId = recordingId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank {
+      fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    }
+    return File(dir, ".cloud_$safeId.vault")
+  }
+
+  fun resolvePlayableFile(
+    context: Context,
+    localFilePath: String,
+    recordingId: String = "",
+    fileName: String = "",
+  ): File? {
+    if (localFilePath.isNotBlank()) {
+      val direct = File(localFilePath)
+      if (direct.exists() && direct.length() > 0L) return direct
+    }
+
+    val dir = getHiddenVaultDir(context)
+    if (recordingId.isNotBlank()) {
+      val cachedCloud = createCloudCacheVaultFile(context, recordingId, fileName)
+      if (cachedCloud.exists() && cachedCloud.length() > 0L) return cachedCloud
+    }
+
+    if (fileName.isNotBlank()) {
+      val vaultMatch = File(dir, fileName)
+      if (vaultMatch.exists() && vaultMatch.length() > 0L) return vaultMatch
+
+      val legacyMatch = File(File(context.applicationContext.filesDir, LEGACY_DIR_NAME), fileName)
+      if (legacyMatch.exists() && legacyMatch.length() > 0L) return legacyMatch
+    }
+    return null
+  }
+
+  fun getHiddenVaultSummary(context: Context): HiddenVaultSummary {
+    val hiddenDir = getHiddenVaultDir(context)
+    val hiddenFiles =
+      hiddenDir.listFiles()?.filter { it.isFile && it.name != NOMEDIA_FILE && it.length() > 0L }.orEmpty()
+    val legacyDir = File(context.applicationContext.filesDir, LEGACY_DIR_NAME)
+    val legacyFiles =
+      if (legacyDir.exists()) {
+        legacyDir.listFiles()?.filter { it.isFile && it.name != NOMEDIA_FILE && it.length() > 0L }.orEmpty()
+      } else {
+        emptyList()
+      }
+    val allFiles = hiddenFiles + legacyFiles
+    return HiddenVaultSummary(
+      fileCount = allFiles.size,
+      totalBytes = allFiles.sumOf { it.length() },
+    )
+  }
+}

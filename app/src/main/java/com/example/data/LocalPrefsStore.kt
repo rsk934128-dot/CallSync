@@ -12,6 +12,10 @@ class LocalPrefsStore(context: Context) {
     get() = prefs.getBoolean(KEY_AUTO_RECORD, true)
     set(value) = prefs.edit().putBoolean(KEY_AUTO_RECORD, value).apply()
 
+  var autoSpeakerDuringCall: Boolean
+    get() = prefs.getBoolean(KEY_AUTO_SPEAKER, false)
+    set(value) = prefs.edit().putBoolean(KEY_AUTO_SPEAKER, value).apply()
+
   var autoUploadToWebsite: Boolean
     get() = prefs.getBoolean(KEY_AUTO_UPLOAD, true)
     set(value) = prefs.edit().putBoolean(KEY_AUTO_UPLOAD, value).apply()
@@ -90,6 +94,7 @@ class LocalPrefsStore(context: Context) {
   companion object {
     private const val PREFS_NAME = "callsync_prefs"
     private const val KEY_AUTO_RECORD = "auto_record_calls"
+    private const val KEY_AUTO_SPEAKER = "auto_speaker_during_call"
     private const val KEY_AUTO_UPLOAD = "auto_upload_website"
     private const val KEY_WEBHOOK_URL = "webhook_url"
     private const val KEY_WEBHOOK_TOKEN = "webhook_auth_token"

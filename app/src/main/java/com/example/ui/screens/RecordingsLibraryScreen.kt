@@ -21,6 +21,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -55,6 +59,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -80,6 +85,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +110,7 @@ import com.example.R
 import com.example.model.CallDirection
 import com.example.model.CallRecording
 import com.example.model.UploadStatus
+import com.example.recording.HiddenVaultStorage
 import com.example.recording.PlaybackState
 import com.example.ui.UiState
 import com.example.ui.theme.AmberContainer
@@ -271,11 +278,44 @@ fun RecordingsLibraryScreen(
           }
         }
 
+      val vaultSummary =
+        remember(allRecordings) {
+          HiddenVaultStorage.getHiddenVaultSummary(context)
+        }
+
       LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
+        item {
+          Surface(
+            color = EmeraldContainer.copy(alpha = 0.25f),
+            shape = MaterialTheme.shapes.medium,
+            modifier =
+              Modifier.fillMaxWidth()
+                .border(1.dp, EmeraldBright.copy(alpha = 0.35f), MaterialTheme.shapes.medium),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = null,
+                tint = EmeraldBright,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text =
+                  "গোপন ফোন ভল্টে ${vaultSummary.fileCount}টি লুকানো ফাইল (${formatFileSize(vaultSummary.totalBytes)}) • ওয়েবসাইট ভল্টেও অ্যাক্সেসযোগ্য",
+                style = MaterialTheme.typography.labelMedium,
+                color = EmeraldBright,
+              )
+            }
+          }
+        }
         item {
           OutlinedTextField(
             value = searchQuery,
@@ -590,14 +630,17 @@ fun RecordingsLibraryScreen(
 
           items(filtered, key = { it.id }) { recording ->
             val isThisPlaying = playbackState.activeRecordingId == recording.id
+            val isThisLoadingAudio = playbackState.loadingRecordingId == recording.id
             val isUploading = uploadingIds.contains(recording.id)
             val isSelected = recording.id in selectedIds
             RecordingItemCard(
+              modifier = Modifier.animateItem(),
               recording = recording,
               searchTokens = searchTokens,
               selectedTagFilter = selectedTagFilter,
               isSelected = isSelected,
               isThisActiveAudio = isThisPlaying,
+              isLoadingAudio = isThisLoadingAudio,
               isPlaying = isThisPlaying && playbackState.playing,
               positionMs = if (isThisPlaying) playbackState.positionMs else 0,
               durationMs =
@@ -718,11 +761,13 @@ fun RecordingsLibraryScreen(
 
 @Composable
 private fun RecordingItemCard(
+  modifier: Modifier = Modifier,
   recording: CallRecording,
   searchTokens: List<String>,
   selectedTagFilter: String?,
   isSelected: Boolean,
   isThisActiveAudio: Boolean,
+  isLoadingAudio: Boolean,
   isPlaying: Boolean,
   positionMs: Int,
   durationMs: Int,
@@ -753,12 +798,42 @@ private fun RecordingItemCard(
       SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(date)
     }
 
+  val cardInteraction = remember { MutableInteractionSource() }
+  val isHovered by cardInteraction.collectIsHoveredAsState()
+  val isPressed by cardInteraction.collectIsPressedAsState()
+  var entered by remember(recording.id) { mutableStateOf(false) }
+  LaunchedEffect(recording.id) { entered = true }
+  val entryAlpha by
+    animateFloatAsState(
+      targetValue = if (entered) 1f else 0f,
+      animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+      label = "recording_card_entry_alpha",
+    )
+  val cardScale by
+    animateFloatAsState(
+      targetValue =
+        when {
+          isPressed -> 0.988f
+          isHovered -> 1.018f
+          else -> 1f
+        },
+      animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+      label = "recording_card_hover_scale",
+    )
+
   Card(
     modifier =
-      Modifier.fillMaxWidth()
+      modifier
+        .fillMaxWidth()
+        .hoverable(interactionSource = cardInteraction)
+        .graphicsLayer {
+          alpha = entryAlpha
+          scaleX = cardScale
+          scaleY = cardScale
+        }
         .border(
           width = if (isSelected) 1.5.dp else 1.dp,
-          color = if (isSelected) EmeraldBright else SlateBorder,
+          color = if (isSelected || isHovered) EmeraldBright.copy(alpha = if (isSelected) 1f else 0.55f) else SlateBorder,
           shape = MaterialTheme.shapes.large,
         )
         .testTag("recording_card_${recording.id}"),
@@ -836,6 +911,14 @@ private fun RecordingItemCard(
             text = "$formattedDate • ${direction.labelBn}",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          val hasWebAudio = recording.audioUrl.isNotBlank() || recording.audioChunkCount > 0L
+          Text(
+            text =
+              if (hasWebAudio) "ফোন ভল্টে লুকানো • ওয়েবে প্লেযোগ্য ✓"
+              else "ফোন ভল্টে লুকানো • ওয়েবে সিঙ্ক অপেক্ষমাণ",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (hasWebAudio) EmeraldBright else AmberWarning,
           )
         }
 
@@ -1033,19 +1116,31 @@ private fun RecordingItemCard(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedButton(
             onClick = onTogglePlay,
+            enabled = !isLoadingAudio,
             modifier = Modifier.minimumInteractiveComponentSize(),
             shape = RoundedCornerShape(12.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
           ) {
-            Icon(
-              imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-              contentDescription = if (isPlaying) "বিরতি" else "শুনুন",
-              tint = EmeraldBright,
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(if (isPlaying) "থামান" else "শুনুন", color = EmeraldBright)
+            if (isLoadingAudio) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                color = EmeraldBright,
+                strokeWidth = 2.dp,
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("লোড হচ্ছে...", color = EmeraldBright)
+            } else {
+              Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = if (isPlaying) "বিরতি" else "শুনুন",
+                tint = EmeraldBright,
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(if (isPlaying) "থামান" else "শুনুন", color = EmeraldBright)
+            }
           }
 
+          val needsCloudSync = recording.audioUrl.isBlank() && recording.audioChunkCount == 0L
           Button(
             onClick = onUpload,
             enabled = !isUploading,
@@ -1074,7 +1169,11 @@ private fun RecordingItemCard(
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-              if (status == UploadStatus.UPLOADED) "আবার পাঠান" else "ওয়েবসাইটে পাঠান"
+              when {
+                needsCloudSync -> "ওয়েবে সিঙ্ক"
+                status == UploadStatus.UPLOADED -> "আবার পাঠান"
+                else -> "ওয়েবসাইটে পাঠান"
+              }
             )
           }
         }

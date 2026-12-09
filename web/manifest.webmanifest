@@ -17,6 +17,8 @@
   "background_color": "#0B1622",
   "categories": ["productivity", "utilities", "business"],
   "prefer_related_applications": false,
+  "related_applications": [],
+  "handle_links": "preferred",
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -43,29 +45,36 @@
       "sizes": "1280x720",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "CallSync Studio Web Dashboard & Webhook Monitor"
+      "label": "CallSync Studio Web Dashboard & Cloud Audio Vault"
     },
     {
       "src": "/screenshots/mobile-showcase.png",
       "sizes": "540x960",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "CallSync Mobile Companion & Recorder"
+      "label": "CallSync Mobile PWA & Call Vault Experience"
     }
   ],
   "shortcuts": [
     {
+      "name": "আমার কল রেকর্ডিং ভল্ট",
+      "short_name": "কল ভল্ট",
+      "description": "লগইন করে মোবাইল কল রেকর্ডিং শুনুন ও নোট-ট্যাগ দেখুন",
+      "url": "/#cloud-vault",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
       "name": "লাইভ ড্যাশবোর্ড",
       "short_name": "ড্যাশবোর্ড",
-      "description": "রিসিভ হওয়া কল রেকর্ডিং ও লগ দেখুন",
+      "description": "রিসিভ হওয়া কল রেকর্ডিং ও ওয়েবহুক লগ দেখুন",
       "url": "/#dashboard",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "API ওয়েবহুক টেস্ট",
-      "short_name": "টেস্ট API",
-      "description": "CallSync ওয়েবহুক এন্ডপয়েন্ট পরীক্ষা করুন",
-      "url": "/#api-tester",
+      "name": "PWABuilder ও ইনস্টল",
+      "short_name": "PWA স্ট্যাটাস",
+      "description": "PWABuilder রেডিনেস ও অ্যাপ ইনস্টল অপশন দেখুন",
+      "url": "/#pwabuilder",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
