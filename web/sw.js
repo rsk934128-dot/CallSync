@@ -1,24 +1,23 @@
-const CACHE_NAME = "callsync-studio-pwa-v1";
+const CACHE_NAME = "callsync-studio-pwa-v12";
 const OFFLINE_URL = "/offline.html";
 
-const PRECACHE_ASSETS = [
+const CORE_PRECACHE_ASSETS = [
   "/",
   "/index.html",
   "/offline.html",
   "/styles.css",
   "/app.js",
+  "/duration-chart.js",
   "/manifest.webmanifest",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png",
-  "/icons/icon-maskable-512.png",
-  "/icons/apple-touch-icon.png",
-  "/images/app_logo.jpg",
-  "/images/hero_banner.jpg"
+  "/icons/icon-192.png"
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(CORE_PRECACHE_ASSETS))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -35,13 +34,12 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  const url = new URL(request.url);
-
   if (request.method !== "GET") {
     return;
   }
 
-  // Always hit network for API calls
+  const url = new URL(request.url);
+
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(
       fetch(request).catch(
@@ -58,7 +56,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Navigation requests: network first with offline fallback
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
@@ -75,7 +72,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static assets: stale-while-revalidate
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
@@ -89,6 +85,76 @@ self.addEventListener("fetch", (event) => {
         .catch(() => cached);
 
       return cached || networkFetch;
+    })
+  );
+});
+
+// Background Sync: retry queued webhook pings or feed refresh when connectivity returns
+self.addEventListener("sync", (event) => {
+  if (event.tag === "callsync-webhook-sync") {
+    event.waitUntil(
+      fetch("/api/call-recordings").catch(() => null)
+    );
+  }
+});
+
+// Periodic Background Sync: keep CallSync API status & feed fresh in background
+self.addEventListener("periodicsync", (event) => {
+  if (event.tag === "callsync-periodic-refresh") {
+    event.waitUntil(
+      fetch("/api/health")
+        .then((resp) => {
+          if (resp.ok) {
+            return caches.open(CACHE_NAME).then((cache) => cache.put("/api/health", resp));
+          }
+          return null;
+        })
+        .catch(() => null)
+    );
+  }
+});
+
+// Push Notifications: show incoming CallSync webhook alerts
+self.addEventListener("push", (event) => {
+  let payload = {
+    title: "CallSync Studio",
+    body: "নতুন কল রেকর্ডিং ওয়েবসাইটে সিঙ্ক হয়েছে",
+    url: "/#dashboard",
+  };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = {
+        title: parsed.title || payload.title,
+        body: parsed.body || payload.body,
+        url: parsed.url || payload.url,
+      };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
+      data: { url: payload.url },
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientsArr) => {
+      for (const client of clientsArr) {
+        if ("focus" in client) {
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow(targetUrl);
     })
   );
 });

@@ -16,14 +16,20 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.snapshots
+import android.util.Base64
+import java.io.File
+import java.io.FileInputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 
 class CallSyncRepository(
   private val db: FirebaseFirestore,
@@ -161,7 +167,7 @@ class CallSyncRepository(
       db.collection("users")
         .document(userId)
         .collection("recordings")
-        .snapshots()
+        .snapshots(MetadataChanges.INCLUDE)
         .map { snapshot ->
           snapshot
             .toObjects(
@@ -202,11 +208,15 @@ class CallSyncRepository(
           "localFilePath" to recording.localFilePath.take(500),
           "fileName" to cleanFileName,
           "notes" to recording.notes.take(500),
+          "tags" to sanitizeTags(recording.tags),
           "uploadStatus" to UploadStatus.safeValueOf(recording.uploadStatus).name,
           "webhookEndpoint" to recording.webhookEndpoint.take(500),
           "httpResponseCode" to recording.httpResponseCode.coerceIn(0L, 599L),
           "serverResponse" to recording.serverResponse.take(500),
           "uploadedAtEpochMs" to recording.uploadedAtEpochMs.coerceAtLeast(0L),
+          "audioUrl" to recording.audioUrl.take(1000),
+          "audioChunkCount" to recording.audioChunkCount.coerceIn(0L, 50L),
+          "audioMimeType" to recording.audioMimeType.ifBlank { "audio/mp4" }.take(60),
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
@@ -225,6 +235,7 @@ class CallSyncRepository(
     recordingId: String,
     contactName: String,
     notes: String,
+    tags: List<String> = emptyList(),
   ): Result<Unit> {
     val docPath = "users/$userId/recordings/$recordingId"
     return try {
@@ -239,6 +250,7 @@ class CallSyncRepository(
           mapOf(
             "contactName" to contactName.trim().take(100),
             "notes" to notes.trim().take(500),
+            "tags" to sanitizeTags(tags),
             "updatedAt" to FieldValue.serverTimestamp(),
           )
         )
@@ -252,6 +264,21 @@ class CallSyncRepository(
     }
   }
 
+  private fun sanitizeTags(rawTags: List<String>): List<String> {
+    val seen = HashSet<String>()
+    val out = ArrayList<String>()
+    for (raw in rawTags) {
+      val clean = raw.trim().removePrefix("#").replace(Regex("\\s+"), " ").take(32)
+      if (clean.isEmpty()) continue
+      val key = clean.lowercase()
+      if (seen.add(key)) {
+        out.add(clean)
+        if (out.size >= 10) break
+      }
+    }
+    return out
+  }
+
   suspend fun updateRecordingUploadStatus(
     userId: String,
     recordingId: String,
@@ -260,28 +287,125 @@ class CallSyncRepository(
     httpCode: Int,
     serverResponse: String,
     uploadedAtEpochMs: Long,
+    audioUrl: String = "",
   ): Result<Unit> {
     val docPath = "users/$userId/recordings/$recordingId"
     return try {
       val uid = requireUserId()
       check(uid == userId) { "Cross-user write blocked" }
       require(recordingId.isNotBlank()) { "Recording ID required" }
+      val updates =
+        mutableMapOf<String, Any>(
+          "uploadStatus" to status.name,
+          "webhookEndpoint" to endpoint.trim().take(500),
+          "httpResponseCode" to httpCode.toLong().coerceIn(0L, 599L),
+          "serverResponse" to serverResponse.trim().take(500),
+          "uploadedAtEpochMs" to uploadedAtEpochMs.coerceAtLeast(0L),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      if (audioUrl.isNotBlank()) {
+        updates["audioUrl"] = audioUrl.trim().take(1000)
+      }
       db.collection("users")
         .document(userId)
         .collection("recordings")
         .document(recordingId)
-        .update(
-          mapOf(
-            "uploadStatus" to status.name,
-            "webhookEndpoint" to endpoint.trim().take(500),
-            "httpResponseCode" to httpCode.toLong().coerceIn(0L, 599L),
-            "serverResponse" to serverResponse.trim().take(500),
-            "uploadedAtEpochMs" to uploadedAtEpochMs.coerceAtLeast(0L),
-            "updatedAt" to FieldValue.serverTimestamp(),
-          )
-        )
+        .update(updates)
         .await()
       Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun syncRecordingAudioChunks(
+    userId: String,
+    recordingId: String,
+    file: File,
+    blobUrl: String = "",
+    mimeType: String = "audio/mp4",
+  ): Result<Int> {
+    val docPath = "users/$userId/recordings/$recordingId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user write blocked" }
+      require(recordingId.isNotBlank()) { "Recording ID required" }
+      if (!file.exists() || file.length() <= 0L) {
+        return Result.failure(IllegalArgumentException("Audio file not found"))
+      }
+
+      val cleanMime = mimeType.trim().ifBlank { "audio/mp4" }.take(60)
+      val chunkSize = 300_000
+      val maxChunks = 50
+      val totalChunks = ((file.length() + chunkSize - 1L) / chunkSize.toLong()).toInt()
+      if (totalChunks !in 1..maxChunks) {
+        if (blobUrl.isNotBlank()) {
+          db.collection("users")
+            .document(userId)
+            .collection("recordings")
+            .document(recordingId)
+            .update(
+              mapOf(
+                "audioUrl" to blobUrl.trim().take(1000),
+                "audioMimeType" to cleanMime,
+                "updatedAt" to FieldValue.serverTimestamp(),
+              )
+            )
+            .await()
+        }
+        return Result.success(0)
+      }
+
+      val chunks =
+        withContext(Dispatchers.IO) {
+          val list = ArrayList<String>(totalChunks)
+          FileInputStream(file).use { input ->
+            val buffer = ByteArray(chunkSize)
+            while (true) {
+              var offset = 0
+              while (offset < buffer.size) {
+                val read = input.read(buffer, offset, buffer.size - offset)
+                if (read <= 0) break
+                offset += read
+              }
+              if (offset <= 0) break
+              list.add(Base64.encodeToString(buffer, 0, offset, Base64.NO_WRAP))
+            }
+          }
+          list
+        }
+
+      val recRef =
+        db.collection("users").document(userId).collection("recordings").document(recordingId)
+      val actualTotal = chunks.size.coerceAtMost(maxChunks)
+      for (idx in 0 until actualTotal) {
+        val chunkPayload =
+          mapOf(
+            "userId" to uid,
+            "recordingId" to recordingId,
+            "chunkIndex" to idx,
+            "totalChunks" to actualTotal,
+            "dataBase64" to chunks[idx],
+            "mimeType" to cleanMime,
+            "createdAt" to FieldValue.serverTimestamp(),
+          )
+        recRef.collection("audio_chunks").document("chunk_$idx").set(chunkPayload).await()
+      }
+
+      val updatePayload =
+        mutableMapOf<String, Any>(
+          "audioChunkCount" to actualTotal.toLong(),
+          "audioMimeType" to cleanMime,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      if (blobUrl.isNotBlank()) {
+        updatePayload["audioUrl"] = blobUrl.trim().take(1000)
+      }
+      recRef.update(updatePayload).await()
+      Result.success(actualTotal)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -296,13 +420,99 @@ class CallSyncRepository(
       val uid = requireUserId()
       check(uid == userId) { "Cross-user delete blocked" }
       require(recordingId.isNotBlank()) { "Recording ID required" }
-      db.collection("users")
-        .document(userId)
-        .collection("recordings")
-        .document(recordingId)
-        .delete()
-        .await()
+      val recRef =
+        db.collection("users").document(userId).collection("recordings").document(recordingId)
+      val chunkDocs = recRef.collection("audio_chunks").get().await()
+      for (doc in chunkDocs.documents) {
+        doc.reference.delete().await()
+      }
+      recRef.delete().await()
       Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun batchAddTagsToRecordings(
+    userId: String,
+    recordings: List<CallRecording>,
+    tagsToAdd: List<String>,
+  ): Result<Int> {
+    val cleanTags = sanitizeTags(tagsToAdd)
+    if (cleanTags.isEmpty() || recordings.isEmpty()) return Result.success(0)
+    val docPath = "users/$userId/recordings"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user write blocked" }
+      val recCol = db.collection("users").document(userId).collection("recordings")
+      var batch = db.batch()
+      var opCount = 0
+      for (rec in recordings) {
+        if (rec.id.isBlank()) continue
+        val merged = sanitizeTags(rec.tags + cleanTags)
+        batch.update(
+          recCol.document(rec.id),
+          mapOf("tags" to merged, "updatedAt" to FieldValue.serverTimestamp()),
+        )
+        opCount += 1
+        if (opCount >= 400) {
+          batch.commit().await()
+          batch = db.batch()
+          opCount = 0
+        }
+      }
+      if (opCount > 0) {
+        batch.commit().await()
+      }
+      Result.success(recordings.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun batchDeleteRecordings(
+    userId: String,
+    recordingIds: List<String>,
+  ): Result<Int> {
+    if (recordingIds.isEmpty()) return Result.success(0)
+    val docPath = "users/$userId/recordings"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user delete blocked" }
+      val recCol = db.collection("users").document(userId).collection("recordings")
+      var batch = db.batch()
+      var opCount = 0
+      for (recordingId in recordingIds) {
+        if (recordingId.isBlank()) continue
+        val recRef = recCol.document(recordingId)
+        val chunkDocs = recRef.collection("audio_chunks").get().await()
+        for (doc in chunkDocs.documents) {
+          batch.delete(doc.reference)
+          opCount += 1
+          if (opCount >= 400) {
+            batch.commit().await()
+            batch = db.batch()
+            opCount = 0
+          }
+        }
+        batch.delete(recRef)
+        opCount += 1
+        if (opCount >= 400) {
+          batch.commit().await()
+          batch = db.batch()
+          opCount = 0
+        }
+      }
+      if (opCount > 0) {
+        batch.commit().await()
+      }
+      Result.success(recordingIds.size)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

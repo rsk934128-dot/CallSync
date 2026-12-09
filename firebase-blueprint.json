@@ -32,15 +32,38 @@
         "localFilePath": { "type": "string", "description": "Device file path of the recorded audio." },
         "fileName": { "type": "string", "description": "Audio file name." },
         "notes": { "type": "string", "description": "Optional user notes for this recording." },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Custom labels/tags attached to this recording from the cloud vault or mobile app."
+        },
         "uploadStatus": { "type": "string", "enum": ["PENDING", "UPLOADING", "UPLOADED", "FAILED"], "description": "Website upload sync status." },
         "webhookEndpoint": { "type": "string", "description": "Website URL where the recording was sent." },
         "httpResponseCode": { "type": "integer", "description": "HTTP response code from the website endpoint (0 if not sent)." },
         "serverResponse": { "type": "string", "description": "Response body snippet or error message from website." },
         "uploadedAtEpochMs": { "type": "integer", "description": "Epoch milliseconds when uploaded to website (0 if not uploaded)." },
+        "audioUrl": { "type": "string", "description": "Optional remote HTTPS URL of the uploaded audio (e.g., Vercel Blob)." },
+        "audioChunkCount": { "type": "integer", "description": "Number of Base64 audio chunks stored in Firestore subcollection." },
+        "audioMimeType": { "type": "string", "description": "Audio MIME type (default audio/mp4)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp (FieldValue.serverTimestamp())." }
       },
       "required": ["userId", "phoneNumber", "contactName", "callDirection", "durationSeconds", "fileSizeBytes", "localFilePath", "fileName", "notes", "uploadStatus", "webhookEndpoint", "httpResponseCode", "serverResponse", "uploadedAtEpochMs", "createdAt", "updatedAt"]
+    },
+    "RecordingAudioChunk": {
+      "title": "RecordingAudioChunk",
+      "description": "Base64-encoded chunk of a call recording audio file for cross-device playback on the web portal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "recordingId": { "type": "string", "description": "Parent CallRecording document ID." },
+        "chunkIndex": { "type": "integer", "description": "Zero-based chunk order index." },
+        "totalChunks": { "type": "integer", "description": "Total number of chunks in this recording." },
+        "dataBase64": { "type": "string", "description": "Base64 audio slice payload." },
+        "mimeType": { "type": "string", "description": "Audio MIME type (e.g., audio/mp4)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "recordingId", "chunkIndex", "totalChunks", "dataBase64", "mimeType", "createdAt"]
     },
     "WebhookLog": {
       "title": "WebhookLog",
@@ -68,6 +91,10 @@
     "/users/{userId}/recordings/{recordingId}": {
       "schema": { "$ref": "#/entities/CallRecording" },
       "description": "Call recordings metadata and website upload status scoped to the owner user."
+    },
+    "/users/{userId}/recordings/{recordingId}/audio_chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/RecordingAudioChunk" },
+      "description": "Synced audio file chunks scoped to the owner user for web playback."
     },
     "/users/{userId}/upload_logs/{logId}": {
       "schema": { "$ref": "#/entities/WebhookLog" },

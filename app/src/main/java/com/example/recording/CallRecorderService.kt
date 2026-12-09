@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.AppCheckInitializer
 import com.example.data.CallSyncRepository
 import com.example.data.LocalPrefsStore
 import com.example.data.WebsiteWebhookUploader
@@ -57,6 +58,7 @@ class CallRecorderService : Service() {
 
   override fun onCreate() {
     super.onCreate()
+    AppCheckInitializer.configureAppCheck(this)
     prefsStore = LocalPrefsStore(this)
     repository = CallSyncRepository(this)
     ensureNotificationChannel()
@@ -265,6 +267,14 @@ class CallRecorderService : Service() {
           val createResult = repository.createRecordingRecord(uid, record)
           val recordingId = createResult.getOrNull()
 
+          if (recordingId != null) {
+            repository.syncRecordingAudioChunks(
+              userId = uid,
+              recordingId = recordingId,
+              file = recordedFile,
+            )
+          }
+
           if (recordingId != null && initialStatus == UploadStatus.UPLOADING) {
             val outcome =
               webhookUploader.uploadRecording(
@@ -285,6 +295,7 @@ class CallRecorderService : Service() {
               httpCode = outcome.httpCode,
               serverResponse = outcome.message,
               uploadedAtEpochMs = uploadedAt,
+              audioUrl = outcome.blobUrl,
             )
             repository.addUploadLog(
               uid,

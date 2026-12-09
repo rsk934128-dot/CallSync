@@ -201,9 +201,18 @@ class CallSyncViewModel(
         uploadedAtEpochMs = 0L,
       )
 
+      val localFile = File(recording.localFilePath)
+      if (recording.audioChunkCount == 0L && localFile.exists() && localFile.length() > 0L) {
+        repository.syncRecordingAudioChunks(
+          userId = currentUserId,
+          recordingId = recording.id,
+          file = localFile,
+        )
+      }
+
       val outcome =
         webhookUploader.uploadRecording(
-          file = File(recording.localFilePath),
+          file = localFile,
           recording = recording,
           recordingId = recording.id,
           webhookUrl = targetUrl,
@@ -220,6 +229,7 @@ class CallSyncViewModel(
         httpCode = outcome.httpCode,
         serverResponse = outcome.message,
         uploadedAtEpochMs = uploadedAt,
+        audioUrl = outcome.blobUrl,
       )
 
       repository.addUploadLog(
@@ -264,11 +274,17 @@ class CallSyncViewModel(
     pending.forEach { uploadRecordingToWebsite(it) }
   }
 
-  fun updateRecordingDetails(recordingId: String, contactName: String, notes: String) {
+  fun updateRecordingDetails(
+    recordingId: String,
+    contactName: String,
+    notes: String,
+    tags: List<String> = emptyList(),
+  ) {
     viewModelScope.launch {
-      val result = repository.updateRecordingMetadata(currentUserId, recordingId, contactName, notes)
+      val result =
+        repository.updateRecordingMetadata(currentUserId, recordingId, contactName, notes, tags)
       _actionMessage.value =
-        if (result.isSuccess) "তথ্য আপডেট হয়েছে"
+        if (result.isSuccess) "নোট ও ট্যাগ আপডেট হয়েছে"
         else result.exceptionOrNull()?.localizedMessage ?: "আপডেট করা যায়নি"
     }
   }
@@ -287,6 +303,37 @@ class CallSyncViewModel(
       _actionMessage.value =
         if (result.isSuccess) "রেকর্ডিং মুছে ফেলা হয়েছে"
         else result.exceptionOrNull()?.localizedMessage ?: "মুছে ফেলা যায়নি"
+    }
+  }
+
+  fun batchAddTags(recordings: List<CallRecording>, tags: List<String>) {
+    if (recordings.isEmpty() || tags.isEmpty()) return
+    viewModelScope.launch {
+      val result = repository.batchAddTagsToRecordings(currentUserId, recordings, tags)
+      _actionMessage.value =
+        if (result.isSuccess) "${recordings.size}টি রেকর্ডিংয়ে ট্যাগ যুক্ত হয়েছে"
+        else result.exceptionOrNull()?.localizedMessage ?: "ব্যাচ ট্যাগ আপডেট করা যায়নি"
+    }
+  }
+
+  fun batchDeleteRecordings(recordings: List<CallRecording>) {
+    if (recordings.isEmpty()) return
+    val deletedIdSet = recordings.map { it.id }.toSet()
+    if (playbackState.value.activeRecordingId in deletedIdSet) {
+      playbackManager.stop()
+    }
+    viewModelScope.launch {
+      recordings.forEach { rec ->
+        try {
+          if (rec.localFilePath.isNotBlank()) {
+            File(rec.localFilePath).delete()
+          }
+        } catch (_: Exception) {}
+      }
+      val result = repository.batchDeleteRecordings(currentUserId, recordings.map { it.id })
+      _actionMessage.value =
+        if (result.isSuccess) "${recordings.size}টি রেকর্ডিং মুছে ফেলা হয়েছে"
+        else result.exceptionOrNull()?.localizedMessage ?: "ব্যাচ ডিলিট সম্পন্ন করা যায়নি"
     }
   }
 

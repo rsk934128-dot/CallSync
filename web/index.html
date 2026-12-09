@@ -4,15 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0B1622" />
-  <meta name="description" content="CallSync Studio — মোবাইল কল রেকর্ডিং, লাইভ Vercel ওয়েবহুক API এবং PWABuilder-সাপোর্টেড প্রগ্রেসিভ ওয়েব অ্যাপ।" />
+  <meta name="description" content="CallSync Studio — মোবাইল কল রেকর্ডিং, ক্লাউড ভল্ট লগইন, অডিও প্লেয়ার এবং PWABuilder-সাপোর্টেড প্রগ্রেসিভ ওয়েব অ্যাপ।" />
   <meta property="og:title" content="CallSync Studio — কল রেকর্ডিং ও ক্লাউড ওয়েবহুক" />
-  <meta property="og:description" content="সরাসরি মোবাইল থেকে কল রেকর্ড করে আপনার Vercel ওয়েবসাইটে পাঠান এবং রিয়েলটাইমে পর্যবেক্ষণ করুন।" />
+  <meta property="og:description" content="সরাসরি মোবাইল থেকে কল রেকর্ড করে আপনার Vercel ওয়েবসাইটে লগইন করে শুনুন ও সংরক্ষণ করুন।" />
   <meta property="og:image" content="/images/hero_banner.jpg" />
   <meta property="og:type" content="website" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="CallSync" />
-  <title>CallSync Studio — কল রেকর্ডিং ও ওয়েবহুক PWA</title>
+  <title>CallSync Studio — কল রেকর্ডিং ও ক্লাউড প্লেয়ার</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
@@ -20,6 +20,17 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18.3.1",
+        "react-dom": "https://esm.sh/react-dom@18.3.1",
+        "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
+        "react-is": "https://esm.sh/react-is@18.3.1",
+        "recharts": "https://esm.sh/recharts@2.15.0?external=react,react-dom,react-is"
+      }
+    }
+  </script>
 </head>
 <body>
   <header class="site-header">
@@ -31,8 +42,8 @@
       </a>
 
       <nav class="nav-links" aria-label="প্রধান নেভিগেশন">
-        <a href="#dashboard">ড্যাশবোর্ড</a>
-        <a href="#api-tester">ওয়েবহুক টেস্ট</a>
+        <a href="#cloud-vault">আমার রেকর্ডিং</a>
+        <a href="#dashboard">ওয়েবহুক টেস্ট</a>
         <a href="#pwabuilder">PWABuilder</a>
         <a href="#architecture">আর্কিটেকচার</a>
       </nav>
@@ -42,7 +53,8 @@
           <span class="status-dot" id="apiStatusDot"></span>
           <span id="apiStatusText">API যাচাই হচ্ছে...</span>
         </div>
-        <button class="btn btn-primary" id="installPwaBtn" type="button">PWA ইনস্টল করুন</button>
+        <a class="btn btn-secondary btn-compact" href="#cloud-vault" id="headerAccountBtn">লগইন</a>
+        <button class="btn btn-primary btn-compact" id="installPwaBtn" type="button">PWA ইনস্টল</button>
       </div>
     </div>
   </header>
@@ -52,12 +64,12 @@
     <section class="hero">
       <div class="container hero-grid">
         <div>
-          <span class="eyebrow">PWABuilder Ready • Vercel Serverless API</span>
+          <span class="eyebrow">Cloud Sync • Mobile-to-Web Audio Player • PWA</span>
           <h1>
-            কল রেকর্ডিং ও <span class="gradient-text">লাইভ ওয়েব সিঙ্ক</span> ড্যাশবোর্ড
+            কল রেকর্ডিং ও <span class="gradient-text">লাইভ ওয়েব ভল্ট</span>
           </h1>
           <p class="hero-lead">
-            CallSync Android অ্যাপ থেকে রেকর্ড হওয়া প্রতিটি কল স্বয়ংক্রিয়ভাবে আপনার এই ওয়েবসাইটের সুরক্ষিত API-তে পৌঁছে যায়। ব্রাউজার থেকেই এটি PWA হিসেবে ইনস্টল করুন অথবা PWABuilder দিয়ে APK/Store প্যাকেজ তৈরি করুন।
+            CallSync মোবাইল অ্যাপে রেকর্ড হওয়া প্রতিটি কল আপনার অ্যাকাউন্টে স্বয়ংক্রিয়ভাবে সিঙ্ক হয়। নিচে লগইন করে যেকোনো ডিভাইস থেকেই কল লগ দেখুন, অডিও শুনুন এবং ডাউনলোড করুন।
           </p>
 
           <div class="endpoint-box">
@@ -66,9 +78,10 @@
           </div>
 
           <div class="hero-cta-row">
-            <button class="btn btn-primary" id="quickPingBtn" type="button">লাইভ API টেস্ট করুন</button>
+            <a class="btn btn-primary" href="#cloud-vault">মোবাইল রেকর্ডিং শুনুন</a>
+            <button class="btn btn-secondary" id="quickPingBtn" type="button">লাইভ API টেস্ট</button>
             <a class="btn btn-ghost" href="https://www.pwabuilder.com/reportcard?site=https://callsync-ten.vercel.app/" target="_blank" rel="noopener noreferrer">
-              PWABuilder রিপোর্ট দেখুন
+              PWABuilder রিপোর্ট
             </a>
           </div>
         </div>
@@ -81,8 +94,8 @@
                 <span></span><span></span><span></span><span></span><span></span>
               </div>
               <div>
-                <div style="font-weight:700;font-size:0.95rem;">Webhook Gateway সক্রিয়</div>
-                <div style="font-size:0.8rem;color:var(--text-muted);">POST multipart/form-data &amp; JSON</div>
+                <div style="font-weight:700;font-size:0.95rem;">Cloud Audio Vault সক্রিয়</div>
+                <div style="font-size:0.8rem;color:var(--text-muted);">মোবাইল অ্যাকাউন্টের সাথে রিয়েলটাইম সিঙ্ক</div>
               </div>
             </div>
             <span class="tag" id="blobBadge">LIVE</span>
@@ -96,16 +109,198 @@
           <div class="metric-value" id="metricGateway">ONLINE</div>
         </div>
         <div class="metric-card">
-          <div class="metric-label">PWA ম্যানিফেস্ট ও SW</div>
-          <div class="metric-value" id="metricPwa">READY</div>
+          <div class="metric-label">ক্লাউড রেকর্ডিং</div>
+          <div class="metric-value" id="metricCloudCount">—</div>
         </div>
         <div class="metric-card">
-          <div class="metric-label">রিসিভ হওয়া ইভেন্ট</div>
+          <div class="metric-label">ওয়েবহুক ইভেন্ট</div>
           <div class="metric-value" id="metricCount">0</div>
         </div>
         <div class="metric-card">
-          <div class="metric-label">ফাইল সীমা (Vercel)</div>
-          <div class="metric-value">4.5 MB</div>
+          <div class="metric-label">PWA স্ট্যাটাস</div>
+          <div class="metric-value" id="metricPwa">READY</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cloud Account Login & Mobile Call Recordings Player -->
+    <section class="section" id="cloud-vault">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2>মোবাইল কল রেকর্ডিং ভল্ট (অ্যাকাউন্ট লগইন)</h2>
+            <p>মোবাইল অ্যাপের সাথে একই Google অ্যাকাউন্ট বা ইমেইল দিয়ে লগইন করে কল রেকর্ডিং শুনুন ও দেখুন।</p>
+          </div>
+          <div id="vaultHeaderActions" class="hidden" style="display:flex;gap:10px;align-items:center;">
+            <span class="tag cyan" id="vaultStatusBadge">রিয়েলটাইম সিঙ্ক</span>
+            <button class="btn btn-secondary" id="signOutBtn" type="button">সাইন আউট</button>
+          </div>
+        </div>
+
+        <!-- Signed-Out Card -->
+        <div class="card auth-shell" id="authCard">
+          <div class="auth-grid">
+            <div class="auth-info">
+              <span class="tag">সুরক্ষিত ক্লাউড এক্সেস</span>
+              <h3>আপনার CallSync অ্যাকাউন্টে লগইন করুন</h3>
+              <p class="card-subtitle">
+                অ্যান্ড্রয়েড অ্যাপে আপনি যে অ্যাকাউন্ট দিয়ে সাইন-ইন করেছেন, এখানে ঠিক সেই অ্যাকাউন্টে প্রবেশ করলে আপনার ফোনের সব কল রেকর্ডিং, নম্বর, সময় ও নোট দেখা যাবে এবং সরাসরি প্লে করা যাবে।
+              </p>
+
+              <button class="btn btn-google" id="googleSignInBtn" type="button">
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"/>
+                </svg>
+                <span>Google দিয়ে লগইন করুন</span>
+              </button>
+
+              <div class="auth-notice hidden" id="authNoticeBox"></div>
+            </div>
+
+            <div class="auth-divider-col">
+              <div class="auth-tabs" role="tablist">
+                <button class="auth-tab active" id="tabLoginBtn" type="button" data-mode="login">ইমেইল লগইন</button>
+                <button class="auth-tab" id="tabRegisterBtn" type="button" data-mode="register">নতুন একাউন্ট</button>
+              </div>
+
+              <form id="emailAuthForm" class="form-grid single-col">
+                <div class="field">
+                  <label for="authEmail">ইমেইল ঠিকানা</label>
+                  <input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com" required />
+                </div>
+                <div class="field">
+                  <label for="authPassword">পাসওয়ার্ড</label>
+                  <input id="authPassword" type="password" autocomplete="current-password" minlength="6" placeholder="কমপক্ষে ৬ অক্ষর" required />
+                </div>
+                <button class="btn btn-primary" id="emailAuthSubmitBtn" type="submit">ইমেইল দিয়ে লগইন করুন</button>
+              </form>
+              <p class="feed-sub" style="margin:10px 0 0;">
+                মোবাইলের Google অ্যাকাউন্টের সাথে সরাসরি সিঙ্ক করতে উপরের <strong>Google দিয়ে লগইন</strong> বাটন ব্যবহার করুন।
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Signed-In Cloud Recordings Vault -->
+        <div class="hidden" id="vaultPanel">
+          <div class="card vault-profile-bar">
+            <div class="profile-meta">
+              <div class="avatar-circle" id="userAvatarInitial">U</div>
+              <div>
+                <div style="font-weight:700;font-size:1.05rem;" id="userDisplayName">ব্যবহারকারী</div>
+                <div class="feed-sub" id="userEmailLabel">email@example.com</div>
+              </div>
+            </div>
+            <div class="vault-stats-row">
+              <div class="mini-stat">
+                <span class="feed-sub">মোট রেকর্ডিং</span>
+                <strong id="vaultTotalCount">0</strong>
+              </div>
+              <div class="mini-stat">
+                <span class="feed-sub">মোট সময়</span>
+                <strong id="vaultTotalDuration">00:00</strong>
+              </div>
+              <div class="mini-stat">
+                <span class="feed-sub">প্লেযোগ্য অডিও</span>
+                <strong id="vaultPlayableCount">0</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Recharts Call Duration Analytics Dashboard -->
+          <div class="card vault-analytics-card" id="vaultAnalyticsCard" role="region" aria-label="কল সময়ের অ্যানালিটিক্স চার্ট">
+            <div class="analytics-header">
+              <div>
+                <h3>কল সময়ের অ্যানালিটিক্স</h3>
+                <p class="feed-sub">দৈনিক ও সাম্প্রতিক কল রেকর্ডিং সময়ের রিয়েলটাইম গ্রাফ (ইনকামিং, আউটগোয়িং ও ম্যানুয়াল)</p>
+              </div>
+              <span class="tag cyan" id="analyticsScopeTag">সকল কল</span>
+            </div>
+            <div id="vaultDurationChartRoot">
+              <div class="analytics-empty">চার্ট লোড হচ্ছে...</div>
+            </div>
+          </div>
+
+          <!-- Sticky Active Audio Player -->
+          <div class="card now-playing-bar hidden" id="nowPlayingBar" role="region" aria-label="সক্রিয় অডিও প্লেয়ার">
+            <div class="now-playing-meta">
+              <div class="player-eq" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+              </div>
+              <div>
+                <div class="now-playing-title-row">
+                  <span class="tag" id="nowPlayingBadge">এখন চলছে</span>
+                  <strong id="nowPlayingTitle">কল রেকর্ডিং</strong>
+                </div>
+                <div class="feed-sub" id="nowPlayingSub">—</div>
+              </div>
+            </div>
+            <div class="now-playing-controls">
+              <audio id="cloudMainAudio" controls preload="auto"></audio>
+              <a class="btn btn-secondary btn-compact hidden" id="nowPlayingDownloadLink" download="callsync_audio.m4a">ডাউনলোড</a>
+              <button class="btn btn-secondary btn-compact" id="closeNowPlayingBtn" type="button" aria-label="প্লেয়ার বন্ধ করুন">বন্ধ</button>
+            </div>
+          </div>
+
+          <!-- Filter & Search -->
+          <div class="vault-toolbar">
+            <div class="search-wrap">
+              <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2" />
+                <path d="M20 20L16.65 16.65" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <input id="cloudSearchInput" type="search" autocomplete="off" placeholder="নাম, ফোন নম্বর, নোট বা ট্যাগ দিয়ে খুঁজুন..." aria-label="কল রেকর্ডিং, নোট ও ট্যাগ খুঁজুন" />
+              <button class="search-clear-btn hidden" id="clearCloudSearchBtn" type="button" aria-label="সার্চ মুছুন">×</button>
+            </div>
+            <div class="filter-chips" id="directionFilterGroup" role="group" aria-label="কলের ধরন ফিল্টার">
+              <button class="chip active" type="button" data-filter="ALL">সব</button>
+              <button class="chip" type="button" data-filter="INCOMING">ইনকামিং</button>
+              <button class="chip" type="button" data-filter="OUTGOING">আউটগোয়িং</button>
+              <button class="chip" type="button" data-filter="MANUAL">ম্যানুয়াল</button>
+              <button class="chip" type="button" data-filter="HAS_NOTES">নোট/ট্যাগযুক্ত</button>
+            </div>
+          </div>
+
+          <div class="tag-filter-bar hidden" id="tagFilterBar" aria-label="ট্যাগ ফিল্টার"></div>
+          <div class="search-results-meta hidden" id="searchResultsMeta">
+            <span id="searchResultsCount"></span>
+            <button type="button" class="btn btn-secondary btn-compact" id="resetVaultFiltersBtn">সব ফিল্টার মুছুন</button>
+          </div>
+
+          <!-- Multi-Select & Batch Actions Toolbar -->
+          <div class="batch-bar hidden" id="vaultBatchBar" role="region" aria-label="একাধিক রেকর্ডিং সিলেকশন">
+            <div class="batch-bar-top">
+              <label class="batch-select-all">
+                <input type="checkbox" id="selectAllFilteredCheckbox" />
+                <span id="selectAllLabel">সবগুলো সিলেক্ট করুন</span>
+              </label>
+              <div class="batch-actions hidden" id="batchActionsGroup">
+                <span class="tag" id="selectedCountBadge">0টি নির্বাচিত</span>
+                <button type="button" class="btn btn-secondary btn-compact" id="batchTagBtn">ব্যাচ ট্যাগ</button>
+                <button type="button" class="btn btn-secondary btn-compact" id="batchExportCsvBtn">CSV এক্সপোর্ট</button>
+                <button type="button" class="btn btn-secondary btn-compact" id="batchExportJsonBtn">JSON এক্সপোর্ট</button>
+                <button type="button" class="btn btn-danger btn-compact" id="batchDeleteBtn">নির্বাচিত মুছুন</button>
+                <button type="button" class="btn btn-secondary btn-compact" id="clearSelectionBtn">বাতিল</button>
+              </div>
+            </div>
+
+            <div class="batch-tag-drawer hidden" id="batchTagDrawer">
+              <div class="rec-edit-label-row">
+                <span>নির্বাচিত রেকর্ডিংগুলোতে ট্যাগ যুক্ত করুন (কমা দিয়ে একাধিক)</span>
+                <button type="button" class="btn btn-secondary btn-compact" id="closeBatchTagDrawerBtn">বন্ধ</button>
+              </div>
+              <div class="tag-preset-row" id="batchPresetTagsRow"></div>
+              <div class="tag-add-row">
+                <input type="text" id="batchCustomTagInput" placeholder="নতুন ট্যাগ লিখুন (যেমন: পেমেন্ট, জরুরি)..." maxlength="64" />
+                <button type="button" class="btn btn-primary btn-compact" id="applyBatchTagsBtn">ট্যাগ যুক্ত করুন</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cloud Recordings List -->
+          <div class="cloud-list" id="cloudRecordingsList">
+            <div class="empty-feed">রেকর্ডিং লোড হচ্ছে...</div>
+          </div>
         </div>
       </div>
     </section>
@@ -115,7 +310,7 @@
       <div class="container">
         <div class="section-header">
           <div>
-            <h2>লাইভ ওয়েবহুক টেস্টার ও কল ফিড</h2>
+            <h2>লাইভ ওয়েবহুক টেস্টার ও সাম্প্রতিক পিং</h2>
             <p>অ্যান্ড্রয়েড অ্যাপ ছাড়াও এখান থেকেই সরাসরি পিং বা নমুনা অডিও পাঠিয়ে আপনার Vercel API পরীক্ষা করুন।</p>
           </div>
           <button class="btn btn-secondary" id="refreshFeedBtn" type="button">তালিকা রিফ্রেশ করুন</button>
@@ -161,8 +356,8 @@
           </div>
 
           <div class="card">
-            <h3>সাম্প্রতিক রিসিভ হওয়া কল ও পিং লগ</h3>
-            <p class="card-subtitle">সর্বশেষ আপলোড হওয়া কল রেকর্ডিং ও কানেকশন টেস্টগুলো নিচে দেখা যাবে (অডিও থাকলে সরাসরি প্লে করা যাবে)।</p>
+            <h3>সাম্প্রতিক ওয়েবহুক লগ (সেশন ক্যাশ)</h3>
+            <p class="card-subtitle">সার্ভার মেমোরিতে থাকা সাম্প্রতিক আপলোড ও পিং। স্থায়ীভাবে সব রেকর্ডিং শুনতে উপরের অ্যাকাউন্ট ভল্ট ব্যবহার করুন।</p>
 
             <div class="feed-list" id="recordingsFeed">
               <div class="empty-feed">লোড হচ্ছে...</div>
@@ -217,7 +412,7 @@
         <div class="section-header">
           <div>
             <h2>অ্যান্ড্রয়েড অ্যাপ ও ক্লাউড ওয়ার্কফ্লো</h2>
-            <p>মোবাইল অ্যাপে আপনার `https://callsync-ten.vercel.app/api/call-recordings` লিংক বসালেই কল রেকর্ডিং সরাসরি এখানে চলে আসবে।</p>
+            <p>মোবাইল অ্যাপে কল রেকর্ড হওয়া মাত্রই অডিও এবং কলের তথ্য আপনার ব্যক্তিগত ক্লাউড ভল্টে পৌঁছে যায়।</p>
           </div>
         </div>
 
@@ -235,9 +430,9 @@
           <article class="showcase-card">
             <img src="/images/workflow_pipeline.jpg" alt="CallSync Cloud Sync Architecture" />
             <div class="showcase-caption">
-              <h3>স্থায়ী অডিও স্টোরেজ (Vercel Blob)</h3>
+              <h3>ক্লাউড সিঙ্ক ও স্থায়ী অডিও প্লেব্যাক</h3>
               <p class="feed-sub">
-                Vercel প্রজেক্টের Environment Variables-এ <code>BLOB_READ_WRITE_TOKEN</code> যুক্ত করলে পাঠানো প্রতিটি `.m4a` ফাইল স্থায়ীভাবে সংরক্ষিত হবে।
+                প্রতিটি রেকর্ডিং আপনার ব্যক্তিগত Firebase Firestore ভল্টে এনক্রিপ্টেড অ্যাক্সেসে সংরক্ষিত থাকে এবং চাইলে <code>BLOB_READ_WRITE_TOKEN</code> দিয়ে Vercel Blob-ও যুক্ত করা যায়।
               </p>
             </div>
           </article>
@@ -248,13 +443,23 @@
 
   <footer class="site-footer">
     <div class="container footer-row">
-      <div>CallSync Studio • Built for Vercel &amp; PWABuilder</div>
+      <div>CallSync Studio • Cloud Audio Vault &amp; PWABuilder</div>
       <div style="font-family:var(--font-mono);font-size:0.82rem;">https://callsync-ten.vercel.app/</div>
     </div>
   </footer>
 
   <div class="toast" id="toastBanner" role="status" aria-live="polite"></div>
 
-  <script src="/app.js" defer></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.__swRegistrationPromise = navigator.serviceWorker
+        .register("/sw.js", { scope: "/" })
+        .catch(function (err) {
+          console.warn("SW registration failed:", err);
+          return null;
+        });
+    }
+  </script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

@@ -19,6 +19,7 @@ data class UploadOutcome(
   val httpCode: Int,
   val message: String,
   val durationMs: Long,
+  val blobUrl: String = "",
 )
 
 class WebsiteWebhookUploader(
@@ -86,7 +87,20 @@ class WebsiteWebhookUploader(
 
         client.newCall(requestBuilder.build()).execute().use { response ->
           val durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
-          val bodySnippet = response.body?.string()?.take(420)?.trim().orEmpty()
+          val rawBody = response.body?.string()?.trim().orEmpty()
+          val parsedBlobUrl =
+            try {
+              if (response.isSuccessful && rawBody.startsWith("{")) {
+                JSONObject(rawBody).optString("blobUrl", "").takeIf {
+                  it.startsWith("https://") || it.startsWith("http://")
+                } ?: ""
+              } else {
+                ""
+              }
+            } catch (_: Exception) {
+              ""
+            }
+          val bodySnippet = rawBody.take(420)
           val msg =
             when {
               response.isSuccessful -> bodySnippet.ifBlank { "HTTP ${response.code} OK" }
@@ -99,6 +113,7 @@ class WebsiteWebhookUploader(
             httpCode = response.code,
             message = msg.take(480),
             durationMs = durationMs.coerceAtLeast(1L),
+            blobUrl = parsedBlobUrl.take(1000),
           )
         }
       } catch (e: Exception) {

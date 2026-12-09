@@ -400,8 +400,12 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
                 onSeekAudio = { vm.seekAudio(it) },
                 onUploadOne = { vm.uploadRecordingToWebsite(it) },
                 onUploadAllPending = { vm.uploadAllPending(it) },
-                onEditDetails = { id, name, notes -> vm.updateRecordingDetails(id, name, notes) },
+                onEditDetails = { id, name, notes, tags ->
+                  vm.updateRecordingDetails(id, name, notes, tags)
+                },
                 onDeleteRecording = { vm.deleteRecording(it) },
+                onBatchAddTags = { recs, tags -> vm.batchAddTags(recs, tags) },
+                onBatchDelete = { recs -> vm.batchDeleteRecordings(recs) },
               )
             }
 

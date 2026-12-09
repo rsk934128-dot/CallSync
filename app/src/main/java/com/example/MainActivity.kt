@@ -12,6 +12,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.data.AppCheckInitializer
 import com.example.model.CallDirection
 import com.example.recording.CallRecorderService
 import com.example.ui.AuthenticatedCallSyncShell
@@ -24,6 +25,7 @@ import com.google.firebase.auth.auth
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    AppCheckInitializer.configureAppCheck(this, intent)
     enableEdgeToEdge()
     handleAutoStartIntent(intent)
     setContent {

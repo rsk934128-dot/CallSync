@@ -151,12 +151,42 @@ test("CallRecording CRUD, action-based partial updates, and validation parity", 
   // List subcollection succeeds for owner
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("recordings").get());
 
-  // Action 1: Edit contactName / notes
+  // Action 1: Edit contactName, notes, and custom tags
   await assertSucceeds(
     recRef.update({
       contactName: "Karim Enterprise",
       notes: "Confirmed order delivery",
+      tags: ["গুরুত্বপূর্ণ", "follow-up"],
       updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Partial tags-only batch update & clearing notes/tags persist properly
+  await assertSucceeds(
+    recRef.update({
+      tags: ["জরুরি", "ক্লায়েন্ট"],
+      updatedAt: new Date(Date.now() - 1800),
+    })
+  );
+  await assertSucceeds(
+    recRef.update({
+      notes: "",
+      tags: [],
+      updatedAt: new Date(Date.now() - 1600),
+    })
+  );
+
+  // Reject > 10 tags or non-list tags
+  await assertFails(
+    recRef.update({
+      tags: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"],
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+  await assertFails(
+    recRef.update({
+      tags: "not-a-list",
+      updatedAt: new Date(Date.now() - 1500),
     })
   );
 
@@ -217,4 +247,49 @@ test("WebhookLog create, immutable update rejection, and cross-user isolation", 
 
   // Cross-user list blocked
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("upload_logs").get());
+});
+
+test("Audio chunks sync and Action 3 audioUrl/audioChunkCount updates", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 4000);
+
+  const recRef = aliceDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_audio_1");
+  await assertSucceeds(recRef.set(validRecording(ALICE_UID, ts)));
+
+  const chunkRef = recRef.collection("audio_chunks").doc("chunk_0");
+  await assertSucceeds(
+    chunkRef.set({
+      userId: ALICE_UID,
+      recordingId: "rec_audio_1",
+      chunkIndex: 0,
+      totalChunks: 1,
+      dataBase64: "AAAAFGZ0eXBtcDQy",
+      mimeType: "audio/mp4",
+      createdAt: ts,
+    })
+  );
+
+  // Action 3: Update audioChunkCount / audioUrl
+  await assertSucceeds(
+    recRef.update({
+      audioChunkCount: 1,
+      audioMimeType: "audio/mp4",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Cross-user chunk read/write blocked
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_audio_1").collection("audio_chunks").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_audio_1").collection("audio_chunks").doc("chunk_1").set({
+      userId: BOB_UID,
+      recordingId: "rec_audio_1",
+      chunkIndex: 1,
+      totalChunks: 2,
+      dataBase64: "AAAA",
+      mimeType: "audio/mp4",
+      createdAt: ts,
+    })
+  );
 });
