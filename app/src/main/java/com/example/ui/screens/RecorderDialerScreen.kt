@@ -117,10 +117,12 @@ fun RecorderDialerScreen(
   supportsCallScreeningRole: Boolean,
   hasCallScreeningRole: Boolean,
   isIgnoringBatteryOpt: Boolean,
+  hasAccessibilityService: Boolean = false,
   autoSpeakerDuringCall: Boolean,
   onRequestPermissions: () -> Unit,
   onRequestCallScreeningRole: () -> Unit,
   onOpenBatterySettings: () -> Unit,
+  onOpenAccessibilitySettings: () -> Unit = {},
   onToggleAutoRecord: (Boolean) -> Unit,
   onToggleAutoSpeaker: (Boolean) -> Unit,
   onRenameDevice: (deviceId: String, newName: String) -> Unit = { _, _ -> },
@@ -140,6 +142,7 @@ fun RecorderDialerScreen(
   var phoneNumber by remember { mutableStateOf("") }
   var contactName by remember { mutableStateOf("") }
   var renamingDevice by remember { mutableStateOf<RegisteredDevice?>(null) }
+  var showAccessibilityDialog by remember { mutableStateOf(false) }
 
   val totalCount = recordings.size
   val uploadedCount =
@@ -577,6 +580,19 @@ fun RecorderDialerScreen(
             }
           }
 
+          DefaultDialerSetupRow(
+            title = "অটো-রেকর্ড ও স্পষ্ট কল ভয়েস (Accessibility)",
+            subtitle =
+              if (hasAccessibilityService)
+                "সক্রিয় আছে — নোটিফিকেশন ট্যাপ ছাড়াই কল অটো-রেকর্ড ও ভয়েস স্পষ্ট শোনা যাবে"
+              else
+                "নোটিফিকেশন ছাড়াই ব্যাকগ্রাউন্ড অটো-রেকর্ড এবং কলের অপর পাশের কথা শুনতে একবার চালু করুন",
+            done = hasAccessibilityService,
+            actionLabel = "চালু করুন",
+            onAction = { showAccessibilityDialog = true },
+            testTag = "enable_accessibility_button",
+          )
+
           if (supportsCallScreeningRole) {
             DefaultDialerSetupRow(
               title = "ডিফল্ট কলার নম্বর শনাক্তকরণ",
@@ -626,7 +642,7 @@ fun RecorderDialerScreen(
                 )
                 Text(
                   text =
-                    "Android 10+ ফোনে কল চলাকালে অপর পাশের ভয়েস স্পষ্ট রেকর্ড করতে স্বয়ংক্রিয়ভাবে লাউডস্পিকার চালু রাখে।",
+                    "Android 10+ ফোনে কল চলাকালে অপর পাশের ভয়েস লাউডস্পিকার ও Voice AGC দিয়ে স্পষ্ট রেকর্ড করে।",
                   style = MaterialTheme.typography.bodyMedium,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -910,6 +926,43 @@ fun RecorderDialerScreen(
       },
       dismissButton = {
         TextButton(onClick = { renamingDevice = null }) { Text("বাতিল") }
+      },
+    )
+  }
+
+  if (showAccessibilityDialog) {
+    AlertDialog(
+      onDismissRequest = { showAccessibilityDialog = false },
+      title = { Text("CallSync কল অডিও সহায়ক (Accessibility)") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text =
+              "Android 10+ নিরাপত্তা নীতির কারণে সাধারণ ব্যাকগ্রাউন্ড অ্যাপ কলের সময় অটো-রেকর্ড শুরু করতে পারে না এবং ফোনের সিস্টেম কলের অডিও মিউট (নীরব) করে দেয়।",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            text =
+              "সেটিংস থেকে 'CallSync কল অডিও সহায়ক' চালু করলে:\n• নোটিফিকেশনে ট্যাপ না করেই কল আসার সাথে সাথে অটো-রেকর্ড হবে\n• কল চলাকালে কলের কথা ও স্পিকার অডিও স্পষ্ট রেকর্ড হবে\n• CallSync কখনোই আপনার স্ক্রিনের কোনো লেখা বা ব্যক্তিগত তথ্য পড়ে না বা সংগ্রহ করে না।",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showAccessibilityDialog = false
+            onOpenAccessibilitySettings()
+          },
+          modifier = Modifier.testTag("confirm_open_accessibility_button"),
+        ) {
+          Text("সেটিংস খুলুন")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showAccessibilityDialog = false }) { Text("বাতিল") }
       },
     )
   }

@@ -54,6 +54,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,7 +71,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -85,6 +89,7 @@ import com.example.data.CallSyncRepository
 import com.example.data.LocalPrefsStore
 import com.example.data.WebsiteWebhookUploader
 import com.example.recording.CallMonitorService
+import com.example.recording.CallSyncCallAccessibilityService
 import com.example.ui.auth.signOutUser
 import com.example.ui.screens.RecorderDialerScreen
 import com.example.ui.screens.RecordingsLibraryScreen
@@ -277,6 +282,36 @@ fun AuthenticatedCallSyncShell(
       isIgnoringBatteryOpt = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
 
+  var hasAccessibilityService by remember {
+    mutableStateOf(CallSyncCallAccessibilityService.isEnabled(context))
+  }
+  val accessibilitySettingsLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+      hasAccessibilityService = CallSyncCallAccessibilityService.isEnabled(context)
+    }
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        hasAccessibilityService = CallSyncCallAccessibilityService.isEnabled(context)
+        isIgnoringBatteryOpt = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          hasCallScreeningRole = roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+        }
+        callMonitorReady = hasCoreCallPermissions()
+        permissionsGranted =
+          requiredPermissions.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+          }
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
   LaunchedEffect(callMonitorReady, autoRecordEnabled) {
     if (callMonitorReady && autoRecordEnabled) {
       CallMonitorService.start(context)
@@ -452,6 +487,7 @@ fun AuthenticatedCallSyncShell(
                 supportsCallScreeningRole = supportsCallScreeningRole,
                 hasCallScreeningRole = hasCallScreeningRole,
                 isIgnoringBatteryOpt = isIgnoringBatteryOpt,
+                hasAccessibilityService = hasAccessibilityService,
                 autoSpeakerDuringCall = autoSpeakerDuringCall,
                 onRequestPermissions = {
                   AppLockController.suppressNextBackgroundLock()
@@ -469,6 +505,12 @@ fun AuthenticatedCallSyncShell(
                   AppLockController.suppressNextBackgroundLock()
                   batterySettingsLauncher.launch(
                     Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                  )
+                },
+                onOpenAccessibilitySettings = {
+                  AppLockController.suppressNextBackgroundLock()
+                  accessibilitySettingsLauncher.launch(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                   )
                 },
                 onToggleAutoRecord = { vm.toggleAutoRecordQuick(it) },

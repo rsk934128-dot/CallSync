@@ -17,7 +17,7 @@ class LocalPrefsStore(context: Context) {
     set(value) = prefs.edit().putBoolean(KEY_AUTO_RECORD, value).apply()
 
   var autoSpeakerDuringCall: Boolean
-    get() = prefs.getBoolean(KEY_AUTO_SPEAKER, false)
+    get() = prefs.getBoolean(KEY_AUTO_SPEAKER, true)
     set(value) = prefs.edit().putBoolean(KEY_AUTO_SPEAKER, value).apply()
 
   var autoUploadToWebsite: Boolean
