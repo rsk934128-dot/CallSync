@@ -12,11 +12,18 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.AppCheckInitializer
+import com.example.data.LocalPrefsStore
 import com.example.model.CallDirection
 import com.example.recording.CallRecorderService
 import com.example.ui.AuthenticatedCallSyncShell
 import com.example.ui.auth.AuthScreen
+import com.example.ui.security.AppLockController
+import com.example.ui.security.AppLockScreen
 import com.example.ui.theme.CallSyncTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -54,7 +61,24 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppRoot() {
+  val context = LocalContext.current
+  val prefsStore = remember(context) { LocalPrefsStore(context) }
+  var isAppLocked by remember { mutableStateOf(prefsStore.isAppLockReady()) }
   var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner, prefsStore) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_STOP &&
+        prefsStore.isAppLockReady() &&
+        AppLockController.consumeShouldLockOnBackground()
+      ) {
+        isAppLocked = true
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   DisposableEffect(Unit) {
     val listener = FirebaseAuth.AuthStateListener { auth -> currentUser = auth.currentUser }
@@ -62,12 +86,28 @@ fun AppRoot() {
     onDispose { Firebase.auth.removeAuthStateListener(listener) }
   }
 
+  if (isAppLocked && prefsStore.isAppLockReady()) {
+    AppLockScreen(
+      biometricEnabled = prefsStore.appLockBiometricEnabled,
+      onVerifyPin = { candidate -> prefsStore.verifyAppLockPin(candidate) },
+      onUnlocked = { isAppLocked = false },
+    )
+    return
+  }
+
   val user = currentUser
   if (user == null) {
     AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
   } else {
     key(user.uid) {
-      AuthenticatedCallSyncShell(currentUser = user)
+      AuthenticatedCallSyncShell(
+        currentUser = user,
+        onLockNow = {
+          if (prefsStore.isAppLockReady()) {
+            isAppLocked = true
+          }
+        },
+      )
     }
   }
 }

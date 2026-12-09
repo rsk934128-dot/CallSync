@@ -2,7 +2,11 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Base64
 import com.example.model.AudioQuality
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 class LocalPrefsStore(context: Context) {
   private val prefs: SharedPreferences =
@@ -67,28 +71,106 @@ class LocalPrefsStore(context: Context) {
     return num to name
   }
 
-  fun saveDefaultCallDetails(phoneNumber: String, directionName: String) {
+  fun saveDefaultCallDetails(
+    phoneNumber: String,
+    directionName: String,
+    contactName: String = "",
+  ) {
     prefs
       .edit()
       .putString(KEY_SCREENED_NUMBER, phoneNumber.trim())
       .putString(KEY_SCREENED_DIRECTION, directionName)
+      .putString(KEY_SCREENED_CONTACT, contactName.trim())
       .putLong(KEY_SCREENED_TIME, System.currentTimeMillis())
       .apply()
   }
 
-  fun consumeDefaultCallDetails(maxAgeMs: Long = 180_000L): Pair<String, String>? {
+  fun consumeDefaultCallDetails(maxAgeMs: Long = 180_000L): Triple<String, String, String>? {
     val ts = prefs.getLong(KEY_SCREENED_TIME, 0L)
     if (System.currentTimeMillis() - ts > maxAgeMs) return null
     val num = prefs.getString(KEY_SCREENED_NUMBER, "").orEmpty()
     val dir = prefs.getString(KEY_SCREENED_DIRECTION, "").orEmpty()
+    val contact = prefs.getString(KEY_SCREENED_CONTACT, "").orEmpty()
     if (num.isBlank() && dir.isBlank()) return null
     prefs
       .edit()
       .remove(KEY_SCREENED_NUMBER)
       .remove(KEY_SCREENED_DIRECTION)
+      .remove(KEY_SCREENED_CONTACT)
       .remove(KEY_SCREENED_TIME)
       .apply()
-    return num to dir
+    return Triple(num, dir, contact)
+  }
+
+  var deviceId: String
+    get() = prefs.getString(KEY_DEVICE_ID, "") ?: ""
+    set(value) = prefs.edit().putString(KEY_DEVICE_ID, value).apply()
+
+  var deviceAlias: String
+    get() = prefs.getString(KEY_DEVICE_ALIAS, "") ?: ""
+    set(value) = prefs.edit().putString(KEY_DEVICE_ALIAS, value).apply()
+
+  var appLockEnabled: Boolean
+    get() = prefs.getBoolean(KEY_APP_LOCK_ENABLED, false)
+    set(value) = prefs.edit().putBoolean(KEY_APP_LOCK_ENABLED, value).apply()
+
+  var appLockBiometricEnabled: Boolean
+    get() = prefs.getBoolean(KEY_APP_LOCK_BIOMETRIC, true)
+    set(value) = prefs.edit().putBoolean(KEY_APP_LOCK_BIOMETRIC, value).apply()
+
+  var githubRepoSlug: String
+    get() = prefs.getString(KEY_GITHUB_REPO, "") ?: ""
+    set(value) = prefs.edit().putString(KEY_GITHUB_REPO, value.trim()).apply()
+
+  fun hasAppLockPin(): Boolean =
+    !prefs.getString(KEY_APP_LOCK_PIN_HASH, "").isNullOrBlank()
+
+  fun isAppLockReady(): Boolean = appLockEnabled && hasAppLockPin()
+
+  fun setAppLockPin(rawPin: String) {
+    val cleanPin = rawPin.trim()
+    require(cleanPin.length in 4..6 && cleanPin.all { it.isDigit() }) {
+      "PIN must be 4 to 6 digits"
+    }
+    val saltBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+    val saltB64 = Base64.encodeToString(saltBytes, Base64.NO_WRAP)
+    val hashB64 = hashPin(cleanPin, saltBytes)
+    prefs
+      .edit()
+      .putString(KEY_APP_LOCK_PIN_SALT, saltB64)
+      .putString(KEY_APP_LOCK_PIN_HASH, hashB64)
+      .putBoolean(KEY_APP_LOCK_ENABLED, true)
+      .apply()
+  }
+
+  fun verifyAppLockPin(rawPin: String): Boolean {
+    val cleanPin = rawPin.trim()
+    val saltB64 = prefs.getString(KEY_APP_LOCK_PIN_SALT, null) ?: return false
+    val savedHashB64 = prefs.getString(KEY_APP_LOCK_PIN_HASH, null) ?: return false
+    return try {
+      val saltBytes = Base64.decode(saltB64, Base64.NO_WRAP)
+      val candidateHash = Base64.decode(hashPin(cleanPin, saltBytes), Base64.NO_WRAP)
+      val savedHash = Base64.decode(savedHashB64, Base64.NO_WRAP)
+      MessageDigest.isEqual(candidateHash, savedHash)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  fun disableAppLock() {
+    prefs
+      .edit()
+      .putBoolean(KEY_APP_LOCK_ENABLED, false)
+      .remove(KEY_APP_LOCK_PIN_HASH)
+      .remove(KEY_APP_LOCK_PIN_SALT)
+      .apply()
+  }
+
+  private fun hashPin(pin: String, salt: ByteArray): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    digest.update(salt)
+    digest.update(pin.toByteArray(StandardCharsets.UTF_8))
+    return Base64.encodeToString(digest.digest(), Base64.NO_WRAP)
   }
 
   companion object {
@@ -104,6 +186,14 @@ class LocalPrefsStore(context: Context) {
     private const val KEY_PENDING_TIME = "pending_dialed_time"
     private const val KEY_SCREENED_NUMBER = "screened_call_number"
     private const val KEY_SCREENED_DIRECTION = "screened_call_direction"
+    private const val KEY_SCREENED_CONTACT = "screened_call_contact"
     private const val KEY_SCREENED_TIME = "screened_call_time"
+    private const val KEY_DEVICE_ID = "callsync_device_id"
+    private const val KEY_DEVICE_ALIAS = "callsync_device_alias"
+    private const val KEY_APP_LOCK_ENABLED = "callsync_app_lock_enabled"
+    private const val KEY_APP_LOCK_BIOMETRIC = "callsync_app_lock_biometric"
+    private const val KEY_APP_LOCK_PIN_HASH = "callsync_app_lock_pin_hash"
+    private const val KEY_APP_LOCK_PIN_SALT = "callsync_app_lock_pin_salt"
+    private const val KEY_GITHUB_REPO = "callsync_github_repo_slug"
   }
 }

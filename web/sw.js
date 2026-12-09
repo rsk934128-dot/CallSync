@@ -1,4 +1,4 @@
-const CACHE_NAME = "callsync-studio-pwa-v15";
+const CACHE_NAME = "callsync-studio-pwa-v17";
 const OFFLINE_URL = "/offline.html";
 
 const CORE_PRECACHE_ASSETS = [

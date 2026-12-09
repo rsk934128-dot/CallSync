@@ -204,6 +204,24 @@
                 <span class="feed-sub">প্লেযোগ্য অডিও</span>
                 <strong id="vaultPlayableCount">0</strong>
               </div>
+              <div class="mini-stat">
+                <span class="feed-sub">সংযুক্ত ডিভাইস</span>
+                <strong id="vaultDeviceCount">0</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Multi-Device Sync Registry -->
+          <div class="card multi-device-card" id="multiDeviceCard" role="region" aria-label="সংযুক্ত ডিভাইসসমূহ">
+            <div class="multi-device-header">
+              <div>
+                <h3>সংযুক্ত ডিভাইসসমূহ (Multi-Device Sync)</h3>
+                <p class="feed-sub">একই অ্যাকাউন্টে যুক্ত প্রতিটি অ্যান্ড্রয়েড ফোন ও ওয়েব ভল্ট এখানে দেখা যায়; নির্দিষ্ট ফোনের কল ফিল্টার করতে ট্যাপ করুন।</p>
+              </div>
+              <span class="tag cyan" id="multiDeviceCountBadge">0টি ডিভাইস</span>
+            </div>
+            <div class="device-grid" id="multiDeviceGrid">
+              <div class="empty-feed">ডিভাইস তালিকা লোড হচ্ছে...</div>
             </div>
           </div>
 
@@ -237,6 +255,7 @@
             </div>
             <div class="now-playing-controls">
               <audio id="cloudMainAudio" controls preload="auto"></audio>
+              <button class="btn btn-secondary btn-compact voice-boost-btn is-boosted" id="voiceBoostBtn" type="button" aria-pressed="true">ভয়েস বুস্ট ✓</button>
               <a class="btn btn-secondary btn-compact hidden" id="nowPlayingDownloadLink" download="callsync_audio.m4a">ডাউনলোড</a>
               <button class="btn btn-secondary btn-compact" id="closeNowPlayingBtn" type="button" aria-label="প্লেয়ার বন্ধ করুন">বন্ধ</button>
             </div>
@@ -261,6 +280,7 @@
             </div>
           </div>
 
+          <div class="device-filter-bar hidden" id="deviceFilterBar" aria-label="ডিভাইস ফিল্টার"></div>
           <div class="tag-filter-bar hidden" id="tagFilterBar" aria-label="ট্যাগ ফিল্টার"></div>
           <div class="search-results-meta hidden" id="searchResultsMeta">
             <span id="searchResultsCount"></span>

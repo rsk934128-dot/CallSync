@@ -16,9 +16,11 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
   collection,
+  getDoc,
   getDocs,
   onSnapshot,
   doc,
+  setDoc,
   updateDoc,
   deleteDoc,
   writeBatch,
@@ -102,6 +104,10 @@ const userEmailLabel = document.getElementById("userEmailLabel");
 const vaultTotalCount = document.getElementById("vaultTotalCount");
 const vaultTotalDuration = document.getElementById("vaultTotalDuration");
 const vaultPlayableCount = document.getElementById("vaultPlayableCount");
+const vaultDeviceCount = document.getElementById("vaultDeviceCount");
+const multiDeviceCountBadge = document.getElementById("multiDeviceCountBadge");
+const multiDeviceGrid = document.getElementById("multiDeviceGrid");
+const deviceFilterBar = document.getElementById("deviceFilterBar");
 const vaultDurationChartRoot = document.getElementById("vaultDurationChartRoot");
 const analyticsScopeTag = document.getElementById("analyticsScopeTag");
 
@@ -109,6 +115,7 @@ const nowPlayingBar = document.getElementById("nowPlayingBar");
 const nowPlayingTitle = document.getElementById("nowPlayingTitle");
 const nowPlayingSub = document.getElementById("nowPlayingSub");
 const cloudMainAudio = document.getElementById("cloudMainAudio");
+const voiceBoostBtn = document.getElementById("voiceBoostBtn");
 const nowPlayingDownloadLink = document.getElementById("nowPlayingDownloadLink");
 const cloudSearchInput = document.getElementById("cloudSearchInput");
 const clearCloudSearchBtn = document.getElementById("clearCloudSearchBtn");
@@ -140,10 +147,13 @@ let deferredInstallPrompt = null;
 let emailAuthMode = "login";
 let currentUser = null;
 let unsubscribeRecordings = null;
+let unsubscribeDevices = null;
 let cloudRecordings = [];
+let cloudDevices = [];
 let lastFilteredRecordings = [];
 let activeFilter = "ALL";
 let activeTagFilter = "";
+let activeDeviceFilter = "";
 let searchTerm = "";
 let draftEdit = null;
 const selectedRecordingIds = new Set();
@@ -153,6 +163,13 @@ let batchBusy = false;
 let lastVisibleRecIds = new Set();
 let activePlayingRec = null;
 let triedChunkFallback = false;
+let voiceBoostEnabled = true;
+let audioCtx = null;
+let audioSourceAttached = false;
+let voiceHighPass = null;
+let voicePresence = null;
+let voiceCompressor = null;
+let voiceGainNode = null;
 
 const localAudioPreviews = new Map();
 const cloudAudioUrlCache = new Map();
@@ -307,6 +324,7 @@ async function resolveCloudAudioSource(recording, options = {}) {
   const result = {
     src: objectUrl,
     fileName: recording.fileName || "recording.m4a",
+    sourceKind: "chunks",
   };
   cloudAudioUrlCache.set(recording.id, result);
   return result;
@@ -415,9 +433,143 @@ function renderTagFilterBar() {
   ].join("");
 }
 
+function getOrCreateWebDeviceId() {
+  const storageKey = "callsync_web_device_id";
+  try {
+    const existing = window.localStorage.getItem(storageKey);
+    if (existing && /^[a-zA-Z0-9_-]{8,120}$/.test(existing)) {
+      return existing;
+    }
+    const randomPart =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const cleanId = `web_${randomPart.replace(/[^a-zA-Z0-9_-]/g, "_")}`.slice(0, 120);
+    window.localStorage.setItem(storageKey, cleanId);
+    return cleanId;
+  } catch {
+    return "web_browser_session";
+  }
+}
+
+const WEB_DEVICE_ID = getOrCreateWebDeviceId();
+
+function getWebBrowserLabel() {
+  const ua = navigator.userAgent || "";
+  if (/Edg\//i.test(ua)) return "Edge ওয়েব ব্রাউজার";
+  if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) return "Chrome ওয়েব ব্রাউজার";
+  if (/Firefox\//i.test(ua)) return "Firefox ওয়েব ব্রাউজার";
+  if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) return "Safari ওয়েব ব্রাউজার";
+  return "CallSync ওয়েব ভল্ট";
+}
+
+function resolveRecordingDeviceLabel(rec) {
+  const devId = String(rec?.deviceId || "").trim();
+  if (devId) {
+    const matched = cloudDevices.find((d) => d.deviceId === devId || d.id === devId);
+    if (matched?.deviceName) return matched.deviceName;
+    if (matched?.deviceModel) return matched.deviceModel;
+  }
+  return String(rec?.deviceName || "").trim();
+}
+
+function renderDevicesUi() {
+  const totalDevices = cloudDevices.length;
+  if (vaultDeviceCount) vaultDeviceCount.textContent = String(totalDevices);
+  if (multiDeviceCountBadge) multiDeviceCountBadge.textContent = `${totalDevices}টি ডিভাইস`;
+
+  if (multiDeviceGrid) {
+    if (totalDevices === 0) {
+      multiDeviceGrid.innerHTML =
+        '<div class="empty-feed">এখনো কোনো ডিভাইস নিবন্ধিত হয়নি। আপনার অ্যান্ড্রয়েড ফোনে একই Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।</div>';
+    } else {
+      multiDeviceGrid.innerHTML = cloudDevices
+        .map((dev) => {
+          const isSelf = dev.deviceId === WEB_DEVICE_ID || dev.id === WEB_DEVICE_ID;
+          const isWeb = dev.platform === "WEB";
+          const recCount = cloudRecordings.filter((r) => r.deviceId === dev.deviceId).length;
+          const isSelected = activeDeviceFilter === dev.deviceId;
+          const lastSeen = formatTimestamp(dev.lastSeenAt || dev.updatedAt);
+          return `
+            <div class="device-pill-card ${isSelf ? "is-self" : ""} ${
+            isSelected ? "is-selected" : ""
+          }" data-device-card="${escapeHtml(dev.deviceId)}">
+              <div class="device-pill-top">
+                <div class="device-pill-title">
+                  <span>${isWeb ? "🌐" : "📱"} ${escapeHtml(dev.deviceName || dev.deviceModel)}</span>
+                  ${isSelf ? '<span class="tag">এই ব্রাউজার</span>' : ""}
+                </div>
+                <span class="tag ${isWeb ? "cyan" : ""}">${isWeb ? "ওয়েব" : `${recCount}টি কল`}</span>
+              </div>
+              <div class="device-pill-meta">
+                <div>${escapeHtml(dev.deviceModel || "")} • ${escapeHtml(dev.osVersion || "")}</div>
+                <div>সক্রিয়: ${escapeHtml(lastSeen)}${
+            !isWeb ? ` • ${dev.autoRecordEnabled ? "অটো-রেকর্ড চালু" : "অটো-রেকর্ড বন্ধ"}` : ""
+          }</div>
+              </div>
+              <div class="device-pill-actions">
+                ${
+                  !isWeb
+                    ? `<button type="button" class="btn btn-secondary btn-compact" data-device-action="filter" data-device-id="${escapeHtml(
+                        dev.deviceId
+                      )}">${isSelected ? "সব দেখান" : "কল ফিল্টার"}</button>`
+                    : ""
+                }
+                <button type="button" class="btn btn-secondary btn-compact" data-device-action="rename" data-device-id="${escapeHtml(
+                  dev.deviceId
+                )}">নাম দিন</button>
+                ${
+                  !isSelf
+                    ? `<button type="button" class="btn btn-danger btn-compact" data-device-action="remove" data-device-id="${escapeHtml(
+                        dev.deviceId
+                      )}">সরান</button>`
+                    : ""
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  if (deviceFilterBar) {
+    const recDeviceMap = new Map();
+    for (const rec of cloudRecordings) {
+      const devId = String(rec.deviceId || "").trim();
+      if (!devId) continue;
+      const label = resolveRecordingDeviceLabel(rec) || `ফোন (${devId.slice(0, 6)})`;
+      const prev = recDeviceMap.get(devId);
+      recDeviceMap.set(devId, { label, count: (prev?.count || 0) + 1 });
+    }
+    if (recDeviceMap.size === 0) {
+      activeDeviceFilter = "";
+      deviceFilterBar.classList.add("hidden");
+      deviceFilterBar.innerHTML = "";
+    } else {
+      if (activeDeviceFilter && !recDeviceMap.has(activeDeviceFilter)) {
+        activeDeviceFilter = "";
+      }
+      deviceFilterBar.classList.remove("hidden");
+      deviceFilterBar.innerHTML = [
+        `<button type="button" class="tag-filter-chip ${
+          activeDeviceFilter === "" ? "active" : ""
+        }" data-device-filter="">সব ডিভাইস (${cloudRecordings.length})</button>`,
+        ...Array.from(recDeviceMap.entries()).map(
+          ([devId, info]) =>
+            `<button type="button" class="tag-filter-chip ${
+              activeDeviceFilter === devId ? "active" : ""
+            }" data-device-filter="${escapeHtml(devId)}">📱 ${escapeHtml(info.label)} (${info.count})</button>`
+        ),
+      ].join("");
+    }
+  }
+}
+
 function renderCloudRecordings() {
   if (!cloudRecordingsList) return;
 
+  renderDevicesUi();
   renderTagFilterBar();
 
   const totalSec = cloudRecordings.reduce((acc, r) => acc + Number(r.durationSeconds || 0), 0);
@@ -448,13 +600,18 @@ function renderCloudRecordings() {
     ) {
       return false;
     }
+    if (activeDeviceFilter && rec.deviceId !== activeDeviceFilter) {
+      return false;
+    }
     if (qTokens.length === 0) return true;
+    const deviceLabel = resolveRecordingDeviceLabel(rec);
     const hay = [
       rec.contactName,
       rec.phoneNumber,
       rec.fileName,
       rec.notes,
       rec.callDirection,
+      deviceLabel,
       ...recTags,
     ]
       .join(" ")
@@ -469,7 +626,7 @@ function renderCloudRecordings() {
     });
   });
 
-  const hasActiveFilter = Boolean(q || activeFilter !== "ALL" || activeTagFilter);
+  const hasActiveFilter = Boolean(q || activeFilter !== "ALL" || activeTagFilter || activeDeviceFilter);
   clearCloudSearchBtn?.classList.toggle("hidden", !searchTerm);
   if (searchResultsMeta) {
     if (hasActiveFilter && cloudRecordings.length > 0) {
@@ -539,6 +696,7 @@ function renderCloudRecordings() {
       const statusBadge = uploadStatusBadge(rec.uploadStatus);
       const recTags = sanitizeTagsList(rec.tags);
       const notesHtml = rec.notes ? highlightText(rec.notes) : "";
+      const deviceLabel = resolveRecordingDeviceLabel(rec);
       const isEditing = draftEdit && draftEdit.id === rec.id;
       const isSelected = selectedRecordingIds.has(rec.id);
       const isEntering = !lastVisibleRecIds.has(rec.id);
@@ -564,6 +722,7 @@ function renderCloudRecordings() {
             </div>
             <div class="rec-badges">
               <span class="tag cyan">${escapeHtml(directionLabel(rec.callDirection))}</span>
+              ${deviceLabel ? `<span class="tag">📱 ${highlightText(deviceLabel)}</span>` : ""}
               <span class="tag ${statusBadge.cls}">${escapeHtml(statusBadge.text)}</span>
               ${rec._pendingSync ? '<span class="tag amber">সিঙ্ক হচ্ছে...</span>' : ""}
             </div>
@@ -744,6 +903,70 @@ function subscribeUserRecordings(user) {
   );
 }
 
+async function registerWebDeviceHeartbeat(user) {
+  if (!user) return;
+  const devRef = doc(db, "users", user.uid, "devices", WEB_DEVICE_ID);
+  const browserLabel = getWebBrowserLabel();
+  const osLabel = String(navigator.userAgentData?.platform || navigator.platform || "Web Browser").slice(0, 60);
+  try {
+    const snap = await getDoc(devRef);
+    if (!snap.exists()) {
+      await setDoc(devRef, {
+        userId: user.uid,
+        deviceId: WEB_DEVICE_ID,
+        deviceName: browserLabel,
+        deviceModel: "PWA Web Vault",
+        osVersion: osLabel,
+        platform: "WEB",
+        autoRecordEnabled: false,
+        active: true,
+        createdAt: serverTimestamp(),
+        lastSeenAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(devRef, {
+        deviceModel: "PWA Web Vault",
+        osVersion: osLabel,
+        platform: "WEB",
+        active: true,
+        lastSeenAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    console.warn("Web device registration skipped:", err);
+  }
+}
+
+function subscribeUserDevices(user) {
+  if (unsubscribeDevices) {
+    unsubscribeDevices();
+    unsubscribeDevices = null;
+  }
+  const devColRef = collection(db, "users", user.uid, "devices");
+  unsubscribeDevices = onSnapshot(
+    devColRef,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      cloudDevices = snapshot.docs
+        .map((docSnap) => ({
+          id: docSnap.id,
+          ...docSnap.data(),
+        }))
+        .sort((a, b) => {
+          const tA = a.lastSeenAt?.toMillis?.() || a.updatedAt?.toMillis?.() || 0;
+          const tB = b.lastSeenAt?.toMillis?.() || b.updatedAt?.toMillis?.() || 0;
+          return tB - tA;
+        });
+      renderCloudRecordings();
+    },
+    (error) => {
+      console.warn("Firestore devices listener error:", error);
+    }
+  );
+}
+
 function updateAuthUI(user) {
   currentUser = user || null;
   if (currentUser) {
@@ -758,13 +981,21 @@ function updateAuthUI(user) {
     if (userAvatarInitial) userAvatarInitial.textContent = display.charAt(0).toUpperCase();
     if (headerAccountBtn) headerAccountBtn.textContent = display.split(" ")[0];
 
+    registerWebDeviceHeartbeat(currentUser);
+    subscribeUserDevices(currentUser);
     subscribeUserRecordings(currentUser);
   } else {
     if (unsubscribeRecordings) {
       unsubscribeRecordings();
       unsubscribeRecordings = null;
     }
+    if (unsubscribeDevices) {
+      unsubscribeDevices();
+      unsubscribeDevices = null;
+    }
     cloudRecordings = [];
+    cloudDevices = [];
+    activeDeviceFilter = "";
     lastFilteredRecordings = [];
     lastVisibleRecIds = new Set();
     selectedRecordingIds.clear();
@@ -880,9 +1111,100 @@ nowPlayingBar?.addEventListener("animationend", (e) => {
   }
 });
 
+function applyVoiceBoostParams() {
+  if (!audioCtx || !voiceHighPass || !voicePresence || !voiceCompressor || !voiceGainNode) return;
+  const now = audioCtx.currentTime;
+  if (voiceBoostEnabled) {
+    voiceHighPass.frequency.setValueAtTime(120, now);
+    voicePresence.gain.setValueAtTime(3.5, now);
+    voiceCompressor.threshold.setValueAtTime(-34, now);
+    voiceCompressor.knee.setValueAtTime(18, now);
+    voiceCompressor.ratio.setValueAtTime(6, now);
+    voiceGainNode.gain.setValueAtTime(2.2, now);
+  } else {
+    voiceHighPass.frequency.setValueAtTime(10, now);
+    voicePresence.gain.setValueAtTime(0, now);
+    voiceCompressor.threshold.setValueAtTime(0, now);
+    voiceCompressor.knee.setValueAtTime(0, now);
+    voiceCompressor.ratio.setValueAtTime(1, now);
+    voiceGainNode.gain.setValueAtTime(1.0, now);
+  }
+}
+
+function updateVoiceBoostButtonUi() {
+  if (!voiceBoostBtn) return;
+  voiceBoostBtn.classList.toggle("is-boosted", voiceBoostEnabled);
+  voiceBoostBtn.setAttribute("aria-pressed", voiceBoostEnabled ? "true" : "false");
+  voiceBoostBtn.textContent = voiceBoostEnabled ? "ভয়েস বুস্ট ✓" : "ভয়েস বুস্ট: বন্ধ";
+}
+
+function syncWebAudioVoiceBoost(srcUrl) {
+  const isCorsSafeSource =
+    typeof srcUrl === "string" &&
+    (srcUrl.startsWith("blob:") || srcUrl.startsWith(window.location.origin));
+  if (!cloudMainAudio || !isCorsSafeSource) return;
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+
+  try {
+    if (!audioCtx) {
+      audioCtx = new AudioCtx();
+    }
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    if (!audioSourceAttached) {
+      const source = audioCtx.createMediaElementSource(cloudMainAudio);
+      voiceHighPass = audioCtx.createBiquadFilter();
+      voiceHighPass.type = "highpass";
+      voiceHighPass.Q.value = 0.7;
+
+      voicePresence = audioCtx.createBiquadFilter();
+      voicePresence.type = "peaking";
+      voicePresence.frequency.value = 2400;
+      voicePresence.Q.value = 1.1;
+
+      voiceCompressor = audioCtx.createDynamicsCompressor();
+      voiceCompressor.attack.value = 0.004;
+      voiceCompressor.release.value = 0.18;
+
+      voiceGainNode = audioCtx.createGain();
+
+      source.connect(voiceHighPass);
+      voiceHighPass.connect(voicePresence);
+      voicePresence.connect(voiceCompressor);
+      voiceCompressor.connect(voiceGainNode);
+      voiceGainNode.connect(audioCtx.destination);
+      audioSourceAttached = true;
+    }
+    applyVoiceBoostParams();
+  } catch (err) {
+    console.warn("WebAudio voice boost unavailable:", err);
+  }
+}
+
+voiceBoostBtn?.addEventListener("click", () => {
+  voiceBoostEnabled = !voiceBoostEnabled;
+  updateVoiceBoostButtonUi();
+  if (cloudMainAudio?.src) {
+    syncWebAudioVoiceBoost(cloudMainAudio.src);
+  } else {
+    applyVoiceBoostParams();
+  }
+  showToast(
+    voiceBoostEnabled
+      ? "ভয়েস বুস্ট চালু — কল রেকর্ডের কথা আরও স্পষ্ট হবে"
+      : "ভয়েস বুস্ট বন্ধ (সাধারণ সাউন্ড)"
+  );
+});
+
 cloudMainAudio?.addEventListener("play", () => {
   nowPlayingBar?.classList.add("is-playing");
   if (nowPlayingBadge) nowPlayingBadge.textContent = "এখন চলছে";
+  if (audioCtx?.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
 });
 
 cloudMainAudio?.addEventListener("playing", () => {
@@ -952,11 +1274,76 @@ resetVaultFiltersBtn?.addEventListener("click", () => {
   searchTerm = "";
   activeFilter = "ALL";
   activeTagFilter = "";
+  activeDeviceFilter = "";
   if (cloudSearchInput) cloudSearchInput.value = "";
   directionFilterGroup?.querySelectorAll("button[data-filter]").forEach((el) => {
     el.classList.toggle("active", el.dataset.filter === "ALL");
   });
   renderCloudRecordings();
+});
+
+deviceFilterBar?.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-device-filter]");
+  if (!btn) return;
+  const nextDev = btn.dataset.deviceFilter || "";
+  activeDeviceFilter = activeDeviceFilter === nextDev ? "" : nextDev;
+  renderCloudRecordings();
+});
+
+multiDeviceGrid?.addEventListener("click", async (e) => {
+  if (!currentUser) return;
+  const actionBtn = e.target.closest("button[data-device-action]");
+  if (actionBtn) {
+    e.stopPropagation();
+    const action = actionBtn.dataset.deviceAction;
+    const devId = actionBtn.dataset.deviceId;
+    const target = cloudDevices.find((d) => d.deviceId === devId || d.id === devId);
+    if (!devId || !target) return;
+
+    if (action === "filter") {
+      activeDeviceFilter = activeDeviceFilter === devId ? "" : devId;
+      renderCloudRecordings();
+    } else if (action === "rename") {
+      const nextName = window.prompt("এই ডিভাইসের নতুন নাম লিখুন:", target.deviceName || target.deviceModel || "");
+      if (nextName === null) return;
+      const cleanName = nextName.trim().slice(0, 80);
+      if (!cleanName) {
+        showToast("ডিভাইসের একটি নাম লিখুন");
+        return;
+      }
+      try {
+        await updateDoc(doc(db, "users", currentUser.uid, "devices", devId), {
+          deviceName: cleanName,
+          updatedAt: serverTimestamp(),
+        });
+        showToast("ডিভাইসের নাম আপডেট হয়েছে ✓");
+      } catch (err) {
+        showToast(`নাম পরিবর্তন ব্যর্থ: ${err.message}`);
+      }
+    } else if (action === "remove") {
+      if (!window.confirm(`"${target.deviceName || target.deviceModel}" ডিভাইসটি অ্যাকাউন্ট তালিকা থেকে সরাতে চান?`)) {
+        return;
+      }
+      try {
+        await deleteDoc(doc(db, "users", currentUser.uid, "devices", devId));
+        if (activeDeviceFilter === devId) activeDeviceFilter = "";
+        showToast("ডিভাইসটি তালিকা থেকে সরানো হয়েছে");
+      } catch (err) {
+        showToast(`ডিভাইস সরানো যায়নি: ${err.message}`);
+      }
+    }
+    return;
+  }
+
+  const card = e.target.closest("[data-device-card]");
+  if (card) {
+    const devId = card.dataset.deviceCard || "";
+    const dev = cloudDevices.find((d) => d.deviceId === devId);
+    if (dev && dev.platform !== "WEB") {
+      activeDeviceFilter = activeDeviceFilter === devId ? "" : devId;
+      renderCloudRecordings();
+    }
+  }
 });
 
 directionFilterGroup?.addEventListener("click", (e) => {
@@ -1214,6 +1601,8 @@ function buildExportRecords(selectedRecs) {
       phoneNumber: rec.phoneNumber || "",
       contactName: rec.contactName || "",
       callDirection: rec.callDirection || "MANUAL",
+      deviceId: rec.deviceId || "",
+      deviceName: resolveRecordingDeviceLabel(rec),
       durationSeconds: durationSec,
       durationFormatted: formatDuration(durationSec),
       fileSizeBytes: Number(rec.fileSizeBytes || 0),
@@ -1294,6 +1683,8 @@ function exportSelectedRecordings(format) {
     "phoneNumber",
     "contactName",
     "callDirection",
+    "deviceId",
+    "deviceName",
     "durationSeconds",
     "durationFormatted",
     "fileSizeBytes",
@@ -1393,7 +1784,17 @@ cloudRecordingsList?.addEventListener("click", async (e) => {
     const origText = btn.textContent;
     btn.textContent = "লোড হচ্ছে...";
     try {
-      const resolved = await resolveCloudAudioSource(rec);
+      let resolved = await resolveCloudAudioSource(rec);
+      if (
+        resolved &&
+        resolved.sourceKind === "url" &&
+        audioSourceAttached &&
+        !resolved.src.startsWith(window.location.origin) &&
+        Number(rec.audioChunkCount || 0) > 0
+      ) {
+        const chunkAlt = await resolveCloudAudioSource(rec, { forceChunks: true });
+        if (chunkAlt) resolved = chunkAlt;
+      }
       if (!resolved) {
         showToast("এই রেকর্ডিংয়ের অডিও ক্লাউডে পাওয়া যায়নি");
         return;
@@ -1416,6 +1817,7 @@ cloudRecordingsList?.addEventListener("click", async (e) => {
       triedChunkFallback = resolved.sourceKind !== "url";
       if (cloudMainAudio) {
         cloudMainAudio.src = resolved.src;
+        syncWebAudioVoiceBoost(resolved.src);
         cloudMainAudio.play().catch(() => {});
       }
     } catch (err) {

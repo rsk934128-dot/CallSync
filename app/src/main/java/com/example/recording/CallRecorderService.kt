@@ -45,6 +45,7 @@ class CallRecorderService : Service() {
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var mediaRecorder: MediaRecorder? = null
   private var meterJob: Job? = null
+  private var startPrepJob: Job? = null
   private var outputFile: File? = null
   private var displayFileName: String = "call_recording.m4a"
   private var startTimeMs: Long = 0L
@@ -55,6 +56,7 @@ class CallRecorderService : Service() {
   private var audioSourceUsedLabel: String = "MIC"
   private var speakerEnabledByRecorder: Boolean = false
   private var previousSpeakerState: Boolean = false
+  private var fallbackProbeDone: Boolean = false
 
   private lateinit var prefsStore: LocalPrefsStore
   private lateinit var repository: CallSyncRepository
@@ -90,7 +92,7 @@ class CallRecorderService : Service() {
     contactName: String,
     direction: CallDirection,
   ) {
-    if (mediaRecorder != null) return
+    if (mediaRecorder != null || isSessionPendingOrActive) return
 
     val hasMicPermission =
       ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
@@ -126,6 +128,31 @@ class CallRecorderService : Service() {
       return
     }
 
+    isSessionPendingOrActive = true
+    activePhoneNumber = phoneNumber
+    activeContactName = contactName
+    activeDirection = direction
+    peakAmplitude = 0
+    fallbackProbeDone = false
+
+    startPrepJob?.cancel()
+    startPrepJob =
+      serviceScope.launch(Dispatchers.Main) {
+        // After answering an incoming call, let the telephony audio HAL transition cleanly
+        // from MODE_RINGTONE to MODE_IN_CALL before grabbing the audio stream.
+        if (direction != CallDirection.MANUAL) {
+          delay(650L)
+        }
+        if (!isSessionPendingOrActive || !isActive) return@launch
+        beginActualCapture(phoneNumber, contactName, direction)
+      }
+  }
+
+  private fun beginActualCapture(
+    phoneNumber: String,
+    contactName: String,
+    direction: CallDirection,
+  ) {
     val (file, publicName) = HiddenVaultStorage.createHiddenRecordingFile(this)
     val quality = prefsStore.audioQuality
 
@@ -133,22 +160,11 @@ class CallRecorderService : Service() {
       applySpeakerAssistIfPossible(enable = true)
     }
 
-    // Prioritize VOICE_RECOGNITION and MIC before VOICE_COMMUNICATION so aggressive VoIP AEC does
-    // not cancel far-end speaker audio during cellular calls.
-    val startedSource =
-      when {
-        tryStartMediaRecorder(file, MediaRecorder.AudioSource.VOICE_RECOGNITION, quality.bitRate, quality.sampleRate) ->
-          "VOICE_RECOGNITION"
-        tryStartMediaRecorder(file, MediaRecorder.AudioSource.MIC, quality.bitRate, quality.sampleRate) ->
-          "MIC"
-        tryStartMediaRecorder(file, MediaRecorder.AudioSource.VOICE_COMMUNICATION, quality.bitRate, quality.sampleRate) ->
-          "VOICE_COMMUNICATION"
-        else -> null
-      }
-
+    val startedSource = openRecorderWithFallbackOrder(file, quality.bitRate, quality.sampleRate, skipSources = emptySet())
     if (startedSource == null) {
       restoreSpeakerAssistIfNeeded()
       file.delete()
+      isSessionPendingOrActive = false
       RecorderStateHolder.onStopped("রেকর্ডার চালু করা যায়নি")
       stopForeground(STOP_FOREGROUND_REMOVE)
       stopSelf()
@@ -158,16 +174,37 @@ class CallRecorderService : Service() {
     outputFile = file
     displayFileName = publicName
     audioSourceUsedLabel = startedSource
-    peakAmplitude = 0
     startTimeMs = System.currentTimeMillis()
-    activePhoneNumber = phoneNumber
-    activeContactName = contactName
-    activeDirection = direction
-
     RecorderStateHolder.onStarted(phoneNumber, contactName, direction)
+    launchAmplitudeMeter()
+  }
+
+  private fun openRecorderWithFallbackOrder(
+    file: File,
+    bitRate: Int,
+    sampleRate: Int,
+    skipSources: Set<String>,
+  ): String? {
+    val candidates =
+      listOf(
+        "VOICE_RECOGNITION" to MediaRecorder.AudioSource.VOICE_RECOGNITION,
+        "MIC" to MediaRecorder.AudioSource.MIC,
+        "VOICE_COMMUNICATION" to MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+      )
+    for ((label, source) in candidates) {
+      if (skipSources.contains(label)) continue
+      if (tryStartMediaRecorder(file, source, bitRate, sampleRate)) {
+        return label
+      }
+    }
+    return null
+  }
+
+  private fun launchAmplitudeMeter() {
     meterJob?.cancel()
     meterJob =
       serviceScope.launch(Dispatchers.Main) {
+        var zeroTicks = 0
         while (isActive && mediaRecorder != null) {
           val elapsed = ((System.currentTimeMillis() - startTimeMs) / 1000L).coerceAtLeast(0L)
           val rawAmp =
@@ -179,11 +216,58 @@ class CallRecorderService : Service() {
           if (rawAmp > peakAmplitude) {
             peakAmplitude = rawAmp
           }
+          if (rawAmp == 0) zeroTicks += 1 else zeroTicks = 0
+
+          // If hardware muted the current audio source completely for ~2.1s, probe fallback source once.
+          if (!fallbackProbeDone && zeroTicks >= 14 && peakAmplitude == 0) {
+            fallbackProbeDone = true
+            if (hotSwapToNextAudioSource()) {
+              zeroTicks = 0
+              delay(150L)
+              continue
+            }
+          }
+
           val amp = (rawAmp / 32767f).coerceIn(0.06f, 1f)
           RecorderStateHolder.onTick(elapsed, amp)
           delay(150L)
         }
       }
+  }
+
+  private fun hotSwapToNextAudioSource(): Boolean {
+    val currentLabel = audioSourceUsedLabel
+    val oldRecorder = mediaRecorder
+    val oldFile = outputFile
+    mediaRecorder = null
+
+    try {
+      oldRecorder?.stop()
+    } catch (_: Exception) {}
+    try {
+      oldRecorder?.release()
+    } catch (_: Exception) {}
+
+    val (newFile, newPublicName) = HiddenVaultStorage.createHiddenRecordingFile(this)
+    val quality = prefsStore.audioQuality
+    val nextSource =
+      openRecorderWithFallbackOrder(
+        file = newFile,
+        bitRate = quality.bitRate,
+        sampleRate = quality.sampleRate,
+        skipSources = setOf(currentLabel),
+      )
+    return if (nextSource != null) {
+      oldFile?.delete()
+      outputFile = newFile
+      displayFileName = newPublicName
+      audioSourceUsedLabel = nextSource
+      Log.d(TAG, "Hot-swapped silent $currentLabel to $nextSource")
+      true
+    } else {
+      newFile.delete()
+      false
+    }
   }
 
   private fun tryStartMediaRecorder(
@@ -262,8 +346,11 @@ class CallRecorderService : Service() {
   }
 
   private fun stopAndPersistRecording() {
+    startPrepJob?.cancel()
+    startPrepJob = null
     meterJob?.cancel()
     meterJob = null
+    isSessionPendingOrActive = false
     restoreSpeakerAssistIfNeeded()
 
     val recorder = mediaRecorder
@@ -283,24 +370,26 @@ class CallRecorderService : Service() {
     val recordedFile = outputFile
     val exportedName = displayFileName
     outputFile = null
+    val capturedStartMs = startTimeMs
     val durationSec =
-      ((System.currentTimeMillis() - startTimeMs) / 1000L).coerceAtLeast(1L)
+      if (capturedStartMs > 0L) ((System.currentTimeMillis() - capturedStartMs) / 1000L).coerceAtLeast(1L)
+      else 0L
 
     if (recordedFile == null || !recordedFile.exists() || recordedFile.length() <= 0L) {
-      RecorderStateHolder.onStopped("কোনো অডিও সংরক্ষিত হয়নি")
+      RecorderStateHolder.onStopped(null)
       stopForeground(STOP_FOREGROUND_REMOVE)
       stopSelf()
       return
     }
 
     val fileSize = recordedFile.length()
-    val phone = activePhoneNumber
-    val contact = activeContactName
-    val direction = activeDirection
+    val initialPhone = activePhoneNumber
+    val initialContact = activeContactName
+    val initialDirection = activeDirection
     val autoUpload = prefsStore.autoUploadToWebsite
     val targetUrl = prefsStore.webhookUrl.trim()
     val authToken = prefsStore.webhookAuthToken.trim()
-    val lowSignalDuringCall = direction != CallDirection.MANUAL && peakAmplitude < 200
+    val lowSignalDuringCall = initialDirection != CallDirection.MANUAL && peakAmplitude < 200
 
     val initialInfo =
       if (lowSignalDuringCall) {
@@ -311,7 +400,7 @@ class CallRecorderService : Service() {
 
     RecorderStateHolder.onStopped(
       if (lowSignalDuringCall) {
-        "গোপন ভল্টে সেভ হয়েছে (${durationSec}s), তবে অডিও সিগন্যাল কম ছিল — স্পষ্ট কলের জন্য 'স্পিকার অ্যাসিস্ট' চালু করুন"
+        "গোপন ভল্টে সেভ হয়েছে (${durationSec}s), তবে সিগন্যাল কম ছিল — স্পষ্ট কলের জন্য 'স্পিকার অ্যাসিস্ট' চালু করুন"
       } else {
         "গোপন ফোন ভল্টে সেভ ও ক্লাউড সিঙ্ক শুরু হয়েছে (${durationSec}s)"
       }
@@ -319,6 +408,26 @@ class CallRecorderService : Service() {
 
     serviceScope.launch {
       try {
+        // Give Android's telephony provider ~800ms to flush the ended call into CallLog.Calls
+        val resolvedCall =
+          if (initialDirection != CallDirection.MANUAL &&
+            (CallDetailsResolver.isGenericNumber(initialPhone) || initialContact.isBlank())
+          ) {
+            delay(800L)
+            CallDetailsResolver.enrichFromCallLog(
+              context = this@CallRecorderService,
+              currentPhone = initialPhone,
+              currentContact = initialContact,
+              currentDirection = initialDirection,
+              callStartEpochMs = capturedStartMs,
+            )
+          } else {
+            val contactLookup =
+              if (initialContact.isBlank()) CallDetailsResolver.resolveContactName(this@CallRecorderService, initialPhone)
+              else initialContact
+            ResolvedCallDetails(initialPhone, contactLookup, initialDirection)
+          }
+
         val uid = Firebase.auth.currentUser?.uid
         if (uid != null) {
           val initialStatus =
@@ -330,9 +439,9 @@ class CallRecorderService : Service() {
           val record =
             CallRecording(
               userId = uid,
-              phoneNumber = phone,
-              contactName = contact,
-              callDirection = direction.name,
+              phoneNumber = resolvedCall.phoneNumber,
+              contactName = resolvedCall.contactName,
+              callDirection = resolvedCall.direction.name,
               durationSeconds = durationSec,
               fileSizeBytes = fileSize,
               localFilePath = recordedFile.absolutePath,
@@ -343,6 +452,8 @@ class CallRecorderService : Service() {
               httpResponseCode = 0L,
               serverResponse = initialInfo,
               uploadedAtEpochMs = 0L,
+              deviceId = DeviceIdentityManager.getDeviceId(this@CallRecorderService),
+              deviceName = DeviceIdentityManager.getDeviceName(this@CallRecorderService),
             )
           val createResult = repository.createRecordingRecord(uid, record)
           val recordingId = createResult.getOrNull()
@@ -448,7 +559,9 @@ class CallRecorderService : Service() {
   }
 
   override fun onDestroy() {
+    startPrepJob?.cancel()
     meterJob?.cancel()
+    isSessionPendingOrActive = false
     restoreSpeakerAssistIfNeeded()
     try {
       mediaRecorder?.release()
@@ -462,6 +575,8 @@ class CallRecorderService : Service() {
     private const val TAG = "CallRecorderService"
     private const val CHANNEL_ID = "callsync_recording_channel"
     private const val NOTIFICATION_ID = 4012
+
+    @Volatile private var isSessionPendingOrActive: Boolean = false
 
     const val ACTION_START = "com.example.recording.ACTION_START"
     const val ACTION_STOP = "com.example.recording.ACTION_STOP"
@@ -497,7 +612,7 @@ class CallRecorderService : Service() {
       val appCtx = context.applicationContext
       val manager = appCtx.getSystemService(NotificationManager::class.java)
       manager?.cancel(TAP_PROMPT_NOTIFICATION_ID)
-      if (!RecorderStateHolder.state.value.activeRecording) return
+      if (!isSessionPendingOrActive && !RecorderStateHolder.state.value.activeRecording) return
       val intent =
         Intent(appCtx, CallRecorderService::class.java).apply {
           action = ACTION_STOP

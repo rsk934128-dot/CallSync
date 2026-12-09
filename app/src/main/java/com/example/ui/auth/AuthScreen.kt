@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
+import com.example.ui.security.AppLockController
 import com.example.ui.theme.CyanSecondary
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldPrimary
@@ -261,6 +262,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
         onClick = {
           errorMessage = null
           isLoading = true
+          AppLockController.suppressNextBackgroundLock()
           onGoogleSignInClicked(
             context = context,
             credentialManager = credentialManager,

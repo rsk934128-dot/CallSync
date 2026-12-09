@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.CallDirection
 import com.example.model.CallRecording
+import com.example.model.RegisteredDevice
 import com.example.model.UploadStatus
 import com.example.recording.HiddenVaultStorage
 import com.example.recording.PlaybackState
@@ -147,8 +148,11 @@ fun RecordingsLibraryScreen(
   recordingsState: UiState<List<CallRecording>>,
   playbackState: PlaybackState,
   uploadingIds: Set<String>,
+  devices: List<RegisteredDevice> = emptyList(),
+  currentDeviceId: String = "",
   onTogglePlay: (CallRecording) -> Unit,
   onSeekAudio: (Int) -> Unit,
+  onToggleSpeechBoost: () -> Unit = {},
   onUploadOne: (CallRecording) -> Unit,
   onUploadAllPending: (List<CallRecording>) -> Unit,
   onEditDetails: (recordingId: String, contactName: String, notes: String, tags: List<String>) -> Unit,
@@ -160,6 +164,7 @@ fun RecordingsLibraryScreen(
   var searchQuery by remember { mutableStateOf("") }
   var selectedFilter by remember { mutableStateOf(RecordingFilter.ALL) }
   var selectedTagFilter by remember { mutableStateOf<String?>(null) }
+  var selectedDeviceFilter by remember { mutableStateOf<String?>(null) }
   var selectedIds by remember { mutableStateOf(setOf<String>()) }
   var pendingExportPayload by remember { mutableStateOf<String?>(null) }
   var showBatchTagDialog by remember { mutableStateOf(false) }
@@ -233,13 +238,34 @@ fun RecordingsLibraryScreen(
           }
           counts.entries.sortedByDescending { it.value }.map { it.key to it.value }
         }
+      val deviceLookup =
+        remember(devices) {
+          devices.associateBy { it.deviceId }
+        }
+      val deviceCounts =
+        remember(allRecordings, deviceLookup, currentDeviceId) {
+          val counts = linkedMapOf<String, Pair<String, Int>>()
+          allRecordings.forEach { rec ->
+            val devId = rec.deviceId.trim()
+            if (devId.isNotEmpty()) {
+              val resolvedName =
+                deviceLookup[devId]?.deviceName?.ifBlank { deviceLookup[devId]?.deviceModel.orEmpty() }
+                  ?: rec.deviceName.ifBlank { "ফোন (${devId.take(6)})" }
+              val prevCount = counts[devId]?.second ?: 0
+              counts[devId] = resolvedName to (prevCount + 1)
+            }
+          }
+          counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Pair<String, Int>>> { it.key == currentDeviceId }.thenByDescending { it.value.second })
+            .map { Triple(it.key, it.value.first, it.value.second) }
+        }
       val searchTokens =
         remember(searchQuery) {
           searchQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         }
 
       val filtered =
-        remember(allRecordings, searchTokens, selectedFilter, selectedTagFilter) {
+        remember(allRecordings, searchTokens, selectedFilter, selectedTagFilter, selectedDeviceFilter, deviceLookup) {
           allRecordings.filter { item ->
             val status = UploadStatus.safeValueOf(item.uploadStatus)
             val matchesFilter =
@@ -254,6 +280,10 @@ fun RecordingsLibraryScreen(
             val matchesTag =
               selectedTagFilter == null ||
                 item.tags.any { it.equals(selectedTagFilter, ignoreCase = true) }
+            val matchesDevice =
+              selectedDeviceFilter == null || item.deviceId == selectedDeviceFilter
+            val resolvedDevName =
+              deviceLookup[item.deviceId]?.deviceName?.ifBlank { item.deviceName } ?: item.deviceName
             val phoneDigits = item.phoneNumber.filter { it.isDigit() }
             val matchesSearch =
               searchTokens.isEmpty() ||
@@ -263,10 +293,11 @@ fun RecordingsLibraryScreen(
                     item.contactName.lowercase().contains(tok) ||
                     item.notes.lowercase().contains(tok) ||
                     item.fileName.lowercase().contains(tok) ||
+                    resolvedDevName.lowercase().contains(tok) ||
                     item.tags.any { it.lowercase().contains(tok) } ||
                     (tokDigits.length >= 2 && phoneDigits.contains(tokDigits))
                 }
-            matchesFilter && matchesTag && matchesSearch
+            matchesFilter && matchesTag && matchesDevice && matchesSearch
           }
         }
 
@@ -426,6 +457,44 @@ fun RecordingsLibraryScreen(
           }
         }
 
+        if (deviceCounts.isNotEmpty()) {
+          item {
+            LazyRow(
+              modifier = Modifier.fillMaxWidth().testTag("device_filter_bar"),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              item {
+                FilterChip(
+                  selected = selectedDeviceFilter == null,
+                  onClick = { selectedDeviceFilter = null },
+                  label = { Text("সব ডিভাইস (${allRecordings.size})") },
+                  colors =
+                    FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = EmeraldContainer,
+                      selectedLabelColor = EmeraldBright,
+                    ),
+                )
+              }
+              items(deviceCounts, key = { it.first }) { (devId, devName, count) ->
+                val isSelected = selectedDeviceFilter == devId
+                val label =
+                  if (devId == currentDeviceId) "এই ডিভাইস • $devName ($count)"
+                  else "$devName ($count)"
+                FilterChip(
+                  selected = isSelected,
+                  onClick = { selectedDeviceFilter = if (isSelected) null else devId },
+                  label = { Text(label) },
+                  colors =
+                    FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = CyanContainer,
+                      selectedLabelColor = CyanSecondary,
+                    ),
+                )
+              }
+            }
+          }
+        }
+
         if (filtered.isEmpty()) {
           item {
             Card(
@@ -468,6 +537,7 @@ fun RecordingsLibraryScreen(
                       searchQuery = ""
                       selectedFilter = RecordingFilter.ALL
                       selectedTagFilter = null
+                      selectedDeviceFilter = null
                     },
                     modifier = Modifier.minimumInteractiveComponentSize(),
                   ) {
@@ -478,7 +548,7 @@ fun RecordingsLibraryScreen(
             }
           }
         } else {
-          if (searchQuery.isNotBlank() || selectedFilter != RecordingFilter.ALL || selectedTagFilter != null) {
+          if (searchQuery.isNotBlank() || selectedFilter != RecordingFilter.ALL || selectedTagFilter != null || selectedDeviceFilter != null) {
             item {
               Text(
                 text = "ফলাফল: ${filtered.size}টি রেকর্ডিং",
@@ -633,15 +703,24 @@ fun RecordingsLibraryScreen(
             val isThisLoadingAudio = playbackState.loadingRecordingId == recording.id
             val isUploading = uploadingIds.contains(recording.id)
             val isSelected = recording.id in selectedIds
+            val resolvedDeviceLabel =
+              deviceLookup[recording.deviceId]?.deviceName?.ifBlank {
+                deviceLookup[recording.deviceId]?.deviceModel.orEmpty()
+              } ?: recording.deviceName
+            val isFromCurrentDevice =
+              recording.deviceId.isBlank() || recording.deviceId == currentDeviceId
             RecordingItemCard(
               modifier = Modifier.animateItem(),
               recording = recording,
+              deviceLabel = resolvedDeviceLabel,
+              isFromCurrentDevice = isFromCurrentDevice,
               searchTokens = searchTokens,
               selectedTagFilter = selectedTagFilter,
               isSelected = isSelected,
               isThisActiveAudio = isThisPlaying,
               isLoadingAudio = isThisLoadingAudio,
               isPlaying = isThisPlaying && playbackState.playing,
+              speechBoostEnabled = playbackState.speechBoostEnabled,
               positionMs = if (isThisPlaying) playbackState.positionMs else 0,
               durationMs =
                 if (isThisPlaying && playbackState.durationMs > 0) playbackState.durationMs
@@ -654,6 +733,7 @@ fun RecordingsLibraryScreen(
               },
               onTogglePlay = { onTogglePlay(recording) },
               onSeek = onSeekAudio,
+              onToggleSpeechBoost = onToggleSpeechBoost,
               onUpload = { onUploadOne(recording) },
               onTagClick = { clickedTag ->
                 selectedTagFilter =
@@ -763,18 +843,22 @@ fun RecordingsLibraryScreen(
 private fun RecordingItemCard(
   modifier: Modifier = Modifier,
   recording: CallRecording,
+  deviceLabel: String,
+  isFromCurrentDevice: Boolean,
   searchTokens: List<String>,
   selectedTagFilter: String?,
   isSelected: Boolean,
   isThisActiveAudio: Boolean,
   isLoadingAudio: Boolean,
   isPlaying: Boolean,
+  speechBoostEnabled: Boolean,
   positionMs: Int,
   durationMs: Int,
   isUploading: Boolean,
   onToggleSelect: () -> Unit,
   onTogglePlay: () -> Unit,
   onSeek: (Int) -> Unit,
+  onToggleSpeechBoost: () -> Unit,
   onUpload: () -> Unit,
   onTagClick: (String) -> Unit,
   onEdit: () -> Unit,
@@ -915,11 +999,26 @@ private fun RecordingItemCard(
           val hasWebAudio = recording.audioUrl.isNotBlank() || recording.audioChunkCount > 0L
           Text(
             text =
-              if (hasWebAudio) "ফোন ভল্টে লুকানো • ওয়েবে প্লেযোগ্য ✓"
-              else "ফোন ভল্টে লুকানো • ওয়েবে সিঙ্ক অপেক্ষমাণ",
+              when {
+                !isFromCurrentDevice && hasWebAudio -> "অন্য ডিভাইস • ক্লাউড ভল্ট থেকে শুনুন ✓"
+                !isFromCurrentDevice -> "অন্য ডিভাইস • ক্লাউড সিঙ্ক অপেক্ষমাণ"
+                hasWebAudio -> "ফোন ভল্টে লুকানো • ওয়েবে প্লেযোগ্য ✓"
+                else -> "ফোন ভল্টে লুকানো • ওয়েবে সিঙ্ক অপেক্ষমাণ"
+              },
             style = MaterialTheme.typography.labelSmall,
             color = if (hasWebAudio) EmeraldBright else AmberWarning,
           )
+          if (deviceLabel.isNotBlank()) {
+            Text(
+              text =
+                if (isFromCurrentDevice) "ডিভাইস: এই ফোন ($deviceLabel)"
+                else "ডিভাইস: $deviceLabel",
+              style = MaterialTheme.typography.labelSmall,
+              color = CyanSecondary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
 
         Surface(color = badgeBg, shape = RoundedCornerShape(50)) {
@@ -1050,14 +1149,35 @@ private fun RecordingItemCard(
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-              EqualizerPulseIndicator(isPlaying = isPlaying)
-              Text(
-                text = if (isPlaying) "এখন চলছে" else "বিরতি",
-                style = MaterialTheme.typography.labelMedium,
-                color = EmeraldBright,
-                fontWeight = FontWeight.SemiBold,
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                EqualizerPulseIndicator(isPlaying = isPlaying)
+                Text(
+                  text = if (isPlaying) "এখন চলছে" else "বিরতি",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = EmeraldBright,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+              FilterChip(
+                selected = speechBoostEnabled,
+                onClick = onToggleSpeechBoost,
+                label = {
+                  Text(
+                    text = if (speechBoostEnabled) "ভয়েস বুস্ট +14dB ✓" else "সাধারণ ভয়েস",
+                    style = MaterialTheme.typography.labelSmall,
+                  )
+                },
+                colors =
+                  FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = EmeraldContainer,
+                    selectedLabelColor = EmeraldBright,
+                  ),
+                modifier = Modifier.testTag("speech_boost_toggle"),
               )
             }
             Slider(

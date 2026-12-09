@@ -37,7 +37,12 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          VER="${TAG#v}"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          IFS='.' read -r MAJ MIN PAT _ <<< "${VER%%-*}"
+          VCODE=$(( ${MAJ:-1} * 10000 + ${MIN:-0} * 100 + ${PAT:-0} ))
+          if [ "$VCODE" -lt 2 ]; then VCODE=2; fi
+          echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -93,17 +98,19 @@ jobs:
         run: |
           mkdir -p release-assets
           TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          VCODE="${{ steps.meta.outputs.version_code }}"
 
           if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "${{ github.workspace }}/my-upload-key.jks"
             export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
-            gradle :app:assembleRelease :app:bundleRelease
+            gradle :app:assembleRelease :app:bundleRelease -PappVersionName="$VER" -PappVersionCode="$VCODE"
 
             cp app/build/outputs/apk/release/*.apk "release-assets/CallSync-${TAG}-release.apk"
             cp app/build/outputs/bundle/release/*.aab "release-assets/CallSync-${TAG}-release.aab"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            gradle :app:assembleDebug
+            gradle :app:assembleDebug -PappVersionName="$VER" -PappVersionCode="$VCODE"
             cp app/build/outputs/apk/debug/*.apk "release-assets/CallSync-${TAG}-debug.apk"
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi

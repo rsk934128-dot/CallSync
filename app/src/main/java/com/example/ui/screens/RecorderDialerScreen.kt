@@ -29,18 +29,25 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -49,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,13 +80,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.CallRecording
+import com.example.model.DevicePlatform
+import com.example.model.RegisteredDevice
 import com.example.model.UploadStatus
 import com.example.model.UserConfig
 import com.example.recording.LiveRecorderState
+import com.example.ui.security.AppLockSettingsCard
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CoralContainer
 import com.example.ui.theme.CoralError
+import com.example.ui.theme.CyanContainer
 import com.example.ui.theme.CyanSecondary
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldContainer
@@ -88,6 +100,8 @@ import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateCard
 import com.example.ui.theme.SlateElevated
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sin
@@ -97,6 +111,8 @@ fun RecorderDialerScreen(
   liveState: LiveRecorderState,
   userConfig: UserConfig?,
   recordings: List<CallRecording>,
+  devices: List<RegisteredDevice> = emptyList(),
+  currentDeviceId: String = "",
   permissionsGranted: Boolean,
   supportsCallScreeningRole: Boolean,
   hasCallScreeningRole: Boolean,
@@ -107,13 +123,23 @@ fun RecorderDialerScreen(
   onOpenBatterySettings: () -> Unit,
   onToggleAutoRecord: (Boolean) -> Unit,
   onToggleAutoSpeaker: (Boolean) -> Unit,
+  onRenameDevice: (deviceId: String, newName: String) -> Unit = { _, _ -> },
+  onRemoveDevice: (deviceId: String) -> Unit = {},
   onStartRecording: (phoneNumber: String, contactName: String) -> Unit,
   onStopRecording: () -> Unit,
   onDialCall: (phoneNumber: String, contactName: String) -> Unit,
   onOpenWebhookTab: () -> Unit,
+  onRequestUninstall: () -> Unit = {},
+  appLockEnabled: Boolean = false,
+  appLockBiometricEnabled: Boolean = true,
+  onToggleAppLock: (Boolean) -> Unit = {},
+  onToggleAppLockBiometric: (Boolean) -> Unit = {},
+  onChangeAppLockPin: () -> Unit = {},
+  onLockAppNow: () -> Unit = {},
 ) {
   var phoneNumber by remember { mutableStateOf("") }
   var contactName by remember { mutableStateOf("") }
+  var renamingDevice by remember { mutableStateOf<RegisteredDevice?>(null) }
 
   val totalCount = recordings.size
   val uploadedCount =
@@ -261,7 +287,7 @@ fun RecorderDialerScreen(
                 color = MaterialTheme.colorScheme.onSurface,
               )
               Text(
-                text = "কল শনাক্ত করতে ও অডিও রেকর্ড করতে মাইক্রোফোন ও ফোন স্টেট অনুমতি দিন।",
+                text = "অটো কল রেকর্ড, স্পষ্ট ভয়েস ক্যাপচার এবং কলারের নম্বর ও নাম দেখাতে মাইক্রোফোন, ফোন, কল লগ ও কন্ট্যাক্ট অনুমতি দিন।",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -647,6 +673,245 @@ fun RecorderDialerScreen(
         }
       }
     }
+
+    // 6. App Lock & Privacy Card
+    item {
+      AppLockSettingsCard(
+        appLockEnabled = appLockEnabled,
+        biometricEnabled = appLockBiometricEnabled,
+        onToggleAppLock = onToggleAppLock,
+        onToggleBiometric = onToggleAppLockBiometric,
+        onOpenChangePinDialog = onChangeAppLockPin,
+        onLockNow = onLockAppNow,
+      )
+    }
+
+    // 7. Multi-Device Support Card
+    item {
+      Card(
+        modifier =
+          Modifier.fillMaxWidth()
+            .border(1.dp, SlateBorder, MaterialTheme.shapes.large)
+            .testTag("multi_device_card"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              modifier = Modifier.weight(1f),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Devices,
+                contentDescription = null,
+                tint = CyanSecondary,
+              )
+              Column {
+                Text(
+                  text = "মাল্টিপল ডিভাইস সাপোর্ট",
+                  style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                  text = "একই Google অ্যাকাউন্ট দিয়ে একাধিক ফোন ও ওয়েব ভল্ট সিঙ্ক করুন",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Surface(color = CyanContainer, shape = RoundedCornerShape(50)) {
+              Text(
+                text = "${devices.size.coerceAtLeast(1)}টি ডিভাইস",
+                style = MaterialTheme.typography.labelSmall,
+                color = CyanSecondary,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+              )
+            }
+          }
+
+          if (devices.isEmpty()) {
+            Text(
+              text = "বর্তমান ডিভাইসটি ক্লাউডে নিবন্ধন হচ্ছে...",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          } else {
+            devices.forEach { device ->
+              val isThisDevice = device.deviceId == currentDeviceId
+              val platform = DevicePlatform.safeValueOf(device.platform)
+              val recCount =
+                remember(recordings, device.deviceId) {
+                  recordings.count { it.deviceId == device.deviceId }
+                }
+              val lastSeenLabel =
+                remember(device.lastSeenAt) {
+                  val dt = device.lastSeenAt?.toDate() ?: Date()
+                  SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(dt)
+                }
+
+              Surface(
+                color =
+                  if (isThisDevice) EmeraldContainer.copy(alpha = 0.28f)
+                  else MidnightNavy.copy(alpha = 0.65f),
+                shape = MaterialTheme.shapes.medium,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .border(
+                      1.dp,
+                      if (isThisDevice) EmeraldBright.copy(alpha = 0.55f) else SlateBorder.copy(alpha = 0.7f),
+                      MaterialTheme.shapes.medium,
+                    ),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Icon(
+                    imageVector =
+                      if (platform == DevicePlatform.WEB) Icons.Rounded.LaptopMac
+                      else Icons.Rounded.Smartphone,
+                    contentDescription = platform.labelBn,
+                    tint = if (isThisDevice) EmeraldBright else CyanSecondary,
+                    modifier = Modifier.size(22.dp),
+                  )
+                  Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Text(
+                        text = device.deviceName.ifBlank { device.deviceModel },
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                      if (isThisDevice) {
+                        Surface(color = EmeraldContainer, shape = RoundedCornerShape(50)) {
+                          Text(
+                            text = "এই ডিভাইস",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldBright,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                          )
+                        }
+                      }
+                    }
+                    Text(
+                      text = "${device.deviceModel} • ${device.osVersion}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text =
+                        if (platform == DevicePlatform.ANDROID) {
+                          val autoText = if (device.autoRecordEnabled) "অটো-রেকর্ড চালু" else "অটো-রেকর্ড বন্ধ"
+                          "সক্রিয়: $lastSeenLabel • $autoText • ${recCount}টি কল"
+                        } else {
+                          "সক্রিয়: $lastSeenLabel • ${platform.labelBn}"
+                        },
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  IconButton(
+                    onClick = { renamingDevice = device },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("rename_device_${device.deviceId}"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Edit,
+                      contentDescription = "ডিভাইসের নাম পরিবর্তন",
+                      tint = CyanSecondary,
+                    )
+                  }
+                  if (!isThisDevice) {
+                    IconButton(
+                      onClick = { onRemoveDevice(device.deviceId) },
+                      modifier = Modifier.minimumInteractiveComponentSize().testTag("remove_device_${device.deviceId}"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "ডিভাইস সরান",
+                        tint = CoralError,
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          OutlinedButton(
+            onClick = onRequestUninstall,
+            modifier =
+              Modifier.fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("uninstall_app_button"),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralError),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DeleteOutline,
+              contentDescription = null,
+              tint = CoralError,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("মোবাইল থেকে অ্যাপ আন-ইনস্টল করুন", color = CoralError, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+    }
+  }
+
+  renamingDevice?.let { target ->
+    var nameDraft by remember(target.deviceId) { mutableStateOf(target.deviceName) }
+    AlertDialog(
+      onDismissRequest = { renamingDevice = null },
+      title = { Text("ডিভাইসের নাম পরিবর্তন") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "মাল্টি-ডিভাইস ভল্টে চেনার জন্য একটি সহজ নাম দিন (যেমন: অফিস ফোন, ব্যক্তিগত ফোন)।",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedTextField(
+            value = nameDraft,
+            onValueChange = { if (it.length <= 80) nameDraft = it },
+            label = { Text("ডিভাইসের নাম") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("device_name_input"),
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (nameDraft.isNotBlank()) {
+              onRenameDevice(target.deviceId, nameDraft)
+              renamingDevice = null
+            }
+          },
+          enabled = nameDraft.isNotBlank(),
+        ) {
+          Text("সংরক্ষণ")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { renamingDevice = null }) { Text("বাতিল") }
+      },
+    )
   }
 }
 

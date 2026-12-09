@@ -100,4 +100,22 @@ object HiddenVaultStorage {
       totalBytes = allFiles.sumOf { it.length() },
     )
   }
+
+  fun clearAllHiddenFiles(context: Context): Int {
+    var deletedCount = 0
+    val dirs =
+      listOf(
+        File(context.applicationContext.filesDir, HIDDEN_DIR_NAME),
+        File(context.applicationContext.filesDir, LEGACY_DIR_NAME),
+      )
+    for (dir in dirs) {
+      if (!dir.exists()) continue
+      dir.listFiles()?.forEach { file ->
+        if (file.isFile && file.name != NOMEDIA_FILE && file.delete()) {
+          deletedCount += 1
+        }
+      }
+    }
+    return deletedCount
+  }
 }

@@ -882,6 +882,13 @@ a {
   height: 40px;
 }
 
+.voice-boost-btn.is-boosted {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
 .vault-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -996,6 +1003,94 @@ mark.search-hl {
   background: var(--emerald-soft);
   border-color: var(--border-bright);
   color: var(--emerald-bright);
+}
+
+.multi-device-card {
+  margin-bottom: 18px;
+}
+
+.multi-device-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.multi-device-header h3 {
+  margin: 0 0 2px;
+  font-size: 1.05rem;
+}
+
+.device-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.device-pill-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(8, 17, 27, 0.72);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, transform 0.2s ease, background-color 0.2s ease;
+}
+
+.device-pill-card:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  transform: translateY(-2px);
+}
+
+.device-pill-card.is-self {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.device-pill-card.is-selected {
+  border-color: var(--cyan);
+  background: rgba(56, 189, 248, 0.14);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.26);
+}
+
+.device-pill-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.device-pill-title {
+  font-weight: 700;
+  font-size: 0.94rem;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.device-pill-meta {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.device-pill-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.device-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
 .cloud-list {
@@ -1769,8 +1864,12 @@ mark.search-hl {
   .vault-stats-row {
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: 8px;
+  }
+
+  .device-grid {
+    grid-template-columns: 1fr;
   }
 
   .mini-stat {
@@ -1783,6 +1882,7 @@ mark.search-hl {
   }
 
   .filter-chips,
+  .device-filter-bar,
   .tag-filter-bar {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -1792,6 +1892,7 @@ mark.search-hl {
   }
 
   .filter-chips::-webkit-scrollbar,
+  .device-filter-bar::-webkit-scrollbar,
   .tag-filter-bar::-webkit-scrollbar {
     display: none;
   }

@@ -9,6 +9,8 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
@@ -25,7 +28,13 @@ import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +49,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -79,10 +89,16 @@ import com.example.ui.auth.signOutUser
 import com.example.ui.screens.RecorderDialerScreen
 import com.example.ui.screens.RecordingsLibraryScreen
 import com.example.ui.screens.WebhookSetupScreen
+import com.example.ui.security.AppLockController
+import com.example.ui.security.SetupAppLockPinDialog
+import com.example.ui.security.VerifyPinToDisableDialog
+import com.example.ui.theme.CoralError
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.SlateSurface
+import kotlinx.coroutines.launch
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestore
 
@@ -114,10 +130,14 @@ private enum class AppDestination(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
+fun AuthenticatedCallSyncShell(
+  currentUser: FirebaseUser,
+  onLockNow: () -> Unit = {},
+) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val credentialManager = remember(context) { CredentialManager.create(context) }
+  val prefsStore = remember(context) { LocalPrefsStore(context) }
 
   val vm: CallSyncViewModel =
     viewModel(
@@ -146,6 +166,7 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
 
   val userConfigState by vm.userConfigState.collectAsStateWithLifecycle()
   val recordingsState by vm.recordingsState.collectAsStateWithLifecycle()
+  val devicesState by vm.devicesState.collectAsStateWithLifecycle()
   val logsState by vm.uploadLogsState.collectAsStateWithLifecycle()
   val liveState by vm.liveRecorderState.collectAsStateWithLifecycle()
   val playbackState by vm.playbackState.collectAsStateWithLifecycle()
@@ -154,18 +175,29 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
   val uploadingIds by vm.uploadingIds.collectAsStateWithLifecycle()
   val isTestingWebhook by vm.isTestingWebhook.collectAsStateWithLifecycle()
   val lastTestResult by vm.lastTestResult.collectAsStateWithLifecycle()
+  val githubRepoSlug by vm.githubRepoSlug.collectAsStateWithLifecycle()
+  val updateCheckState by vm.updateCheckState.collectAsStateWithLifecycle()
 
   val requiredPermissions =
     remember {
       buildList {
         add(Manifest.permission.RECORD_AUDIO)
         add(Manifest.permission.READ_PHONE_STATE)
+        add(Manifest.permission.READ_CALL_LOG)
+        add(Manifest.permission.READ_CONTACTS)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
           add(Manifest.permission.POST_NOTIFICATIONS)
         }
       }.toTypedArray()
     }
 
+  fun hasCoreCallPermissions(): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+      PackageManager.PERMISSION_GRANTED &&
+      ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
+        PackageManager.PERMISSION_GRANTED
+
+  var callMonitorReady by remember { mutableStateOf(hasCoreCallPermissions()) }
   var permissionsGranted by remember {
     mutableStateOf(
       requiredPermissions.all {
@@ -178,13 +210,13 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
+      callMonitorReady = hasCoreCallPermissions()
       permissionsGranted =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-          PackageManager.PERMISSION_GRANTED &&
-          ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
-            PackageManager.PERMISSION_GRANTED
+        requiredPermissions.all {
+          ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
       if (!permissionsGranted && result.isNotEmpty()) {
-        // User denied core permission; UI banner stays visible for retry
+        // User denied one or more permissions; UI banner stays visible for retry
       }
     }
 
@@ -203,6 +235,7 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
 
   val userConfig = (userConfigState as? UiState.Success)?.data
   val recordingsList = (recordingsState as? UiState.Success)?.data.orEmpty()
+  val devicesList = (devicesState as? UiState.Success)?.data.orEmpty()
   val autoRecordEnabled = userConfig?.autoRecordCalls ?: true
 
   val roleManager =
@@ -244,11 +277,41 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
       isIgnoringBatteryOpt = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
 
-  LaunchedEffect(permissionsGranted, autoRecordEnabled) {
-    if (permissionsGranted && autoRecordEnabled) {
+  LaunchedEffect(callMonitorReady, autoRecordEnabled) {
+    if (callMonitorReady && autoRecordEnabled) {
       CallMonitorService.start(context)
     } else {
       CallMonitorService.stop(context)
+    }
+  }
+
+  var showUninstallDialog by remember { mutableStateOf(false) }
+  var appLockEnabled by remember { mutableStateOf(prefsStore.isAppLockReady()) }
+  var appLockBiometricEnabled by remember { mutableStateOf(prefsStore.appLockBiometricEnabled) }
+  var showSetupPinDialog by remember { mutableStateOf(false) }
+  var showDisablePinDialog by remember { mutableStateOf(false) }
+  val biometricSupported =
+    remember(context) { AppLockController.canUseBiometricOrDeviceCredential(context) }
+
+  val handleToggleAppLock: (Boolean) -> Unit = { wantEnabled ->
+    if (wantEnabled) {
+      showSetupPinDialog = true
+    } else if (prefsStore.hasAppLockPin()) {
+      showDisablePinDialog = true
+    } else {
+      prefsStore.disableAppLock()
+      appLockEnabled = false
+    }
+  }
+
+  val handleToggleBiometric: (Boolean) -> Unit = { enabled ->
+    prefsStore.appLockBiometricEnabled = enabled
+    appLockBiometricEnabled = enabled
+    scope.launch {
+      snackbarHostState.showSnackbar(
+        if (enabled) "বায়োমেট্রিক আনলক চালু করা হয়েছে ✓"
+        else "বায়োমেট্রিক আনলক বন্ধ করা হয়েছে"
+      )
     }
   }
 
@@ -284,8 +347,23 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
             }
           },
           actions = {
+            if (appLockEnabled) {
+              IconButton(
+                onClick = onLockNow,
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("lock_app_now_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Lock,
+                  contentDescription = "অ্যাপ লক করুন",
+                  tint = EmeraldBright,
+                )
+              }
+            }
             IconButton(
-              onClick = { signOutUser(credentialManager, scope) },
+              onClick = {
+                AppLockController.suppressNextBackgroundLock()
+                signOutUser(credentialManager, scope)
+              },
               modifier = Modifier.minimumInteractiveComponentSize().testTag("sign_out_button"),
             ) {
               Icon(
@@ -368,30 +446,46 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
                 liveState = liveState,
                 userConfig = userConfig,
                 recordings = recordingsList,
+                devices = devicesList,
+                currentDeviceId = vm.currentDeviceId,
                 permissionsGranted = permissionsGranted,
                 supportsCallScreeningRole = supportsCallScreeningRole,
                 hasCallScreeningRole = hasCallScreeningRole,
                 isIgnoringBatteryOpt = isIgnoringBatteryOpt,
                 autoSpeakerDuringCall = autoSpeakerDuringCall,
-                onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                onRequestPermissions = {
+                  AppLockController.suppressNextBackgroundLock()
+                  permissionLauncher.launch(requiredPermissions)
+                },
                 onRequestCallScreeningRole = {
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && roleManager != null) {
+                    AppLockController.suppressNextBackgroundLock()
                     callScreeningLauncher.launch(
                       roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
                     )
                   }
                 },
                 onOpenBatterySettings = {
+                  AppLockController.suppressNextBackgroundLock()
                   batterySettingsLauncher.launch(
                     Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                   )
                 },
                 onToggleAutoRecord = { vm.toggleAutoRecordQuick(it) },
                 onToggleAutoSpeaker = { vm.toggleAutoSpeakerDuringCall(it) },
+                onRenameDevice = { id, newName -> vm.renameDevice(id, newName) },
+                onRemoveDevice = { id -> vm.removeDevice(id) },
                 onStartRecording = { num, name -> vm.startManualRecording(context, num, name) },
                 onStopRecording = { vm.stopRecording(context) },
                 onDialCall = { num, name -> vm.dialNumber(context, num, name) },
                 onOpenWebhookTab = { navigateToTab(AppDestination.WEBHOOK) },
+                onRequestUninstall = { showUninstallDialog = true },
+                appLockEnabled = appLockEnabled,
+                appLockBiometricEnabled = appLockBiometricEnabled,
+                onToggleAppLock = handleToggleAppLock,
+                onToggleAppLockBiometric = handleToggleBiometric,
+                onChangeAppLockPin = { showSetupPinDialog = true },
+                onLockAppNow = onLockNow,
               )
             }
 
@@ -400,8 +494,11 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
                 recordingsState = recordingsState,
                 playbackState = playbackState,
                 uploadingIds = uploadingIds,
+                devices = devicesList,
+                currentDeviceId = vm.currentDeviceId,
                 onTogglePlay = { vm.togglePlay(it) },
                 onSeekAudio = { vm.seekAudio(it) },
+                onToggleSpeechBoost = { vm.toggleSpeechBoost() },
                 onUploadOne = { vm.uploadRecordingToWebsite(it) },
                 onUploadAllPending = { vm.uploadAllPending(it) },
                 onEditDetails = { id, name, notes, tags ->
@@ -423,11 +520,130 @@ fun AuthenticatedCallSyncShell(currentUser: FirebaseUser) {
                   vm.saveWebhookSettings(url, token, autoRec, autoUp, quality)
                 },
                 onTestConnection = { url, token -> vm.testWebhookConnection(url, token) },
+                onRequestUninstall = { showUninstallDialog = true },
+                appLockEnabled = appLockEnabled,
+                appLockBiometricEnabled = appLockBiometricEnabled,
+                onToggleAppLock = handleToggleAppLock,
+                onToggleAppLockBiometric = handleToggleBiometric,
+                onChangeAppLockPin = { showSetupPinDialog = true },
+                onLockAppNow = onLockNow,
+                githubRepoSlug = githubRepoSlug,
+                updateCheckState = updateCheckState,
+                onCheckGitHubUpdate = { repo -> vm.checkGitHubUpdate(repo) },
+                onOpenReleaseUrl = { url -> vm.openGitHubReleaseInBrowser(context, url) },
               )
             }
           }
         }
       }
+    }
+
+    if (showUninstallDialog) {
+      var unregisterDevice by remember { mutableStateOf(true) }
+      var clearLocalVault by remember { mutableStateOf(false) }
+      AlertDialog(
+        onDismissRequest = { showUninstallDialog = false },
+        title = { Text("মোবাইল থেকে অ্যাপ আন-ইনস্টল") },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+              text =
+                "অ্যাপটি মুছে ফেলার আগে ব্যাকগ্রাউন্ড কল মনিটর বন্ধ করা হবে এবং ফোনের আন-ইনস্টল স্ক্রিন খোলা হবে।",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .minimumInteractiveComponentSize()
+                  .clickable { unregisterDevice = !unregisterDevice },
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Checkbox(
+                checked = unregisterDevice,
+                onCheckedChange = { unregisterDevice = it },
+                colors = CheckboxDefaults.colors(checkedColor = EmeraldPrimary),
+              )
+              Text(
+                text = "ক্লাউড ডিভাইস তালিকা থেকে এই ফোনটি সরান",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+              )
+            }
+            Row(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .minimumInteractiveComponentSize()
+                  .clickable { clearLocalVault = !clearLocalVault },
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Checkbox(
+                checked = clearLocalVault,
+                onCheckedChange = { clearLocalVault = it },
+                colors = CheckboxDefaults.colors(checkedColor = EmeraldPrimary),
+              )
+              Text(
+                text = "ফোনের লোকাল ভল্ট ফাইলও মুছে ফেলুন (ক্লাউড কপি নিরাপদ থাকবে)",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              showUninstallDialog = false
+              vm.prepareAndLaunchUninstall(
+                activityContext = context,
+                clearLocalVault = clearLocalVault,
+                unregisterDevice = unregisterDevice,
+              )
+            },
+            modifier = Modifier.testTag("confirm_uninstall_app_button"),
+            colors = ButtonDefaults.buttonColors(containerColor = CoralError),
+          ) {
+            Text("আন-ইনস্টল করুন")
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showUninstallDialog = false }) { Text("বাতিল") }
+        },
+      )
+    }
+
+    if (showSetupPinDialog) {
+      SetupAppLockPinDialog(
+        isUpdatingExisting = appLockEnabled,
+        biometricAvailable = biometricSupported,
+        initialBiometricChecked = appLockBiometricEnabled,
+        onDismiss = { showSetupPinDialog = false },
+        onConfirmPin = { newPin, bioEnabled ->
+          prefsStore.setAppLockPin(newPin)
+          prefsStore.appLockBiometricEnabled = bioEnabled
+          appLockEnabled = prefsStore.isAppLockReady()
+          appLockBiometricEnabled = bioEnabled
+          showSetupPinDialog = false
+          scope.launch {
+            snackbarHostState.showSnackbar("অ্যাপ লক PIN সংরক্ষিত ও চালু হয়েছে ✓")
+          }
+        },
+      )
+    }
+
+    if (showDisablePinDialog) {
+      VerifyPinToDisableDialog(
+        onVerifyPin = { candidate -> prefsStore.verifyAppLockPin(candidate) },
+        onDismiss = { showDisablePinDialog = false },
+        onDisabled = {
+          prefsStore.disableAppLock()
+          appLockEnabled = false
+          showDisablePinDialog = false
+          scope.launch {
+            snackbarHostState.showSnackbar("অ্যাপ লক বন্ধ করা হয়েছে")
+          }
+        },
+      )
     }
   }
 }

@@ -71,7 +71,25 @@ function validRecording(uid, ts) {
     httpResponseCode: 0,
     serverResponse: "",
     uploadedAtEpochMs: 0,
+    deviceId: "550e8400-e29b-41d4-a716-446655440000",
+    deviceName: "Samsung S23",
     createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function validDevice(uid, deviceId, ts) {
+  return {
+    userId: uid,
+    deviceId,
+    deviceName: "Office Phone",
+    deviceModel: "Samsung SM-S918B",
+    osVersion: "Android 15",
+    platform: "ANDROID",
+    autoRecordEnabled: true,
+    active: true,
+    createdAt: ts,
+    lastSeenAt: ts,
     updatedAt: ts,
   };
 }
@@ -292,4 +310,58 @@ test("Audio chunks sync and Action 3 audioUrl/audioChunkCount updates", async ()
       createdAt: ts,
     })
   );
+});
+
+test("Multi-device registry CRUD, rename, heartbeat update, and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 5000);
+  const devId = "dev_android_550e8400";
+  const devRef = aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(devId);
+
+  await assertSucceeds(devRef.set(validDevice(ALICE_UID, devId, ts)));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("devices").get());
+
+  // Rename device
+  await assertSucceeds(
+    devRef.update({
+      deviceName: "অফিস ফোন",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Heartbeat / autoRecordEnabled update
+  await assertSucceeds(
+    devRef.update({
+      autoRecordEnabled: false,
+      lastSeenAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject mismatched deviceId, invalid platform, or immutable createdAt mutation
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("other_id").set(
+      validDevice(ALICE_UID, devId, ts)
+    )
+  );
+  await assertFails(
+    devRef.update({
+      platform: "IOS_FAKE",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    devRef.update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cross-user access blocked
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("devices").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("devices").doc(devId).delete());
+
+  // Owner delete succeeds
+  await assertSucceeds(devRef.delete());
 });

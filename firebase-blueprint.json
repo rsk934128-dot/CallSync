@@ -45,6 +45,8 @@
         "audioUrl": { "type": "string", "description": "Optional remote HTTPS URL of the uploaded audio (e.g., Vercel Blob)." },
         "audioChunkCount": { "type": "integer", "description": "Number of Base64 audio chunks stored in Firestore subcollection." },
         "audioMimeType": { "type": "string", "description": "Audio MIME type (default audio/mp4)." },
+        "deviceId": { "type": "string", "description": "Unique app-scoped UUID of the device that created this recording." },
+        "deviceName": { "type": "string", "description": "Human-friendly device name or model label." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp (FieldValue.serverTimestamp())." }
       },
@@ -81,6 +83,25 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
       "required": ["userId", "recordingId", "fileName", "targetUrl", "httpStatus", "success", "responseMessage", "durationMs", "createdAt"]
+    },
+    "RegisteredDevice": {
+      "title": "RegisteredDevice",
+      "description": "Connected Android or Web device synced under the owner CallSync account.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "deviceId": { "type": "string", "description": "App-scoped stable UUID or Web browser device ID." },
+        "deviceName": { "type": "string", "description": "Editable friendly device name or model label." },
+        "deviceModel": { "type": "string", "description": "Hardware model or browser platform string." },
+        "osVersion": { "type": "string", "description": "Operating system label." },
+        "platform": { "type": "string", "enum": ["ANDROID", "WEB"], "description": "Client platform type." },
+        "autoRecordEnabled": { "type": "boolean", "description": "Whether auto-recording is enabled on this device." },
+        "active": { "type": "boolean", "description": "Whether the device session is active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "First registration timestamp (FieldValue.serverTimestamp())." },
+        "lastSeenAt": { "type": "string", "format": "date-time", "description": "Last heartbeat timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "deviceId", "deviceName", "deviceModel", "osVersion", "platform", "autoRecordEnabled", "active", "createdAt", "lastSeenAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -95,6 +116,10 @@
     "/users/{userId}/recordings/{recordingId}/audio_chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/RecordingAudioChunk" },
       "description": "Synced audio file chunks scoped to the owner user for web playback."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/RegisteredDevice" },
+      "description": "Multi-device registry of phones and web vaults signed into the owner account."
     },
     "/users/{userId}/upload_logs/{logId}": {
       "schema": { "$ref": "#/entities/WebhookLog" },

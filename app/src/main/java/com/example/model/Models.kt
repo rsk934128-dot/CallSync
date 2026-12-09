@@ -39,6 +39,16 @@ enum class AudioQuality(val labelBn: String, val bitRate: Int, val sampleRate: I
   }
 }
 
+enum class DevicePlatform(val labelBn: String) {
+  ANDROID("অ্যান্ড্রয়েড"),
+  WEB("ওয়েব ভল্ট");
+
+  companion object {
+    fun safeValueOf(raw: String?): DevicePlatform =
+      entries.firstOrNull { it.name == raw } ?: ANDROID
+  }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class UserConfig(
@@ -77,7 +87,26 @@ data class CallRecording(
   val audioUrl: String = "",
   val audioChunkCount: Long = 0L,
   val audioMimeType: String = "audio/mp4",
+  val deviceId: String = "",
+  val deviceName: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RegisteredDevice(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val deviceId: String = "",
+  val deviceName: String = "",
+  val deviceModel: String = "",
+  val osVersion: String = "",
+  val platform: String = DevicePlatform.ANDROID.name,
+  val autoRecordEnabled: Boolean = true,
+  val active: Boolean = true,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val lastSeenAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 

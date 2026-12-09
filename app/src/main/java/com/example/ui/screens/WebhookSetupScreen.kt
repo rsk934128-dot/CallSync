@@ -21,11 +21,14 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -57,10 +60,15 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.data.GitHubUpdateUiState
 import com.example.model.AudioQuality
 import com.example.model.UserConfig
 import com.example.model.WebhookLog
 import com.example.ui.UiState
+import com.example.ui.security.AppLockSettingsCard
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CoralContainer
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CyanSecondary
@@ -89,6 +97,17 @@ fun WebhookSetupScreen(
     audioQuality: AudioQuality,
   ) -> Unit,
   onTestConnection: (webhookUrl: String, authToken: String) -> Unit,
+  onRequestUninstall: () -> Unit = {},
+  appLockEnabled: Boolean = false,
+  appLockBiometricEnabled: Boolean = true,
+  onToggleAppLock: (Boolean) -> Unit = {},
+  onToggleAppLockBiometric: (Boolean) -> Unit = {},
+  onChangeAppLockPin: () -> Unit = {},
+  onLockAppNow: () -> Unit = {},
+  githubRepoSlug: String = "",
+  updateCheckState: GitHubUpdateUiState = GitHubUpdateUiState.Idle,
+  onCheckGitHubUpdate: (repoInput: String) -> Unit = {},
+  onOpenReleaseUrl: (url: String) -> Unit = {},
 ) {
   val clipboardManager = LocalClipboardManager.current
   var webhookUrl by remember { mutableStateOf("") }
@@ -381,7 +400,236 @@ fun WebhookSetupScreen(
       }
     }
 
-    // 3. Recent Webhook Upload Logs
+    // 3. App Lock & Privacy Card
+    item {
+      AppLockSettingsCard(
+        appLockEnabled = appLockEnabled,
+        biometricEnabled = appLockBiometricEnabled,
+        onToggleAppLock = onToggleAppLock,
+        onToggleBiometric = onToggleAppLockBiometric,
+        onOpenChangePinDialog = onChangeAppLockPin,
+        onLockNow = onLockAppNow,
+      )
+    }
+
+    // 4. Clean App Uninstall Card
+    item {
+      Card(
+        modifier =
+          Modifier.fillMaxWidth()
+            .border(1.dp, CoralError.copy(alpha = 0.4f), MaterialTheme.shapes.large),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = CoralError)
+            Text("মোবাইল থেকে অ্যাপ আন-ইনস্টল", style = MaterialTheme.typography.titleMedium)
+          }
+          Text(
+            text =
+              "ব্যাকগ্রাউন্ড কল মনিটর বন্ধ করে, ডিভাইস রিমুভ করে এবং প্রাইভেট ফাইল নিরাপদে পরিষ্কার করে এই ফোন থেকে CallSync আন-ইনস্টল করুন।",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedButton(
+            onClick = onRequestUninstall,
+            modifier =
+              Modifier.fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("settings_uninstall_app_button"),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralError),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DeleteForever,
+              contentDescription = null,
+              tint = CoralError,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("অ্যাপ আন-ইনস্টল স্ক্রিন খুলুন", color = CoralError, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+    }
+
+    // 5. GitHub Release Update Checker Card
+    item {
+      var repoInput by remember(githubRepoSlug) { mutableStateOf(githubRepoSlug) }
+      Card(
+        modifier =
+          Modifier.fillMaxWidth()
+            .border(1.dp, SlateBorder, MaterialTheme.shapes.large)
+            .testTag("github_update_card"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              modifier = Modifier.weight(1f),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = EmeraldBright)
+              Column {
+                Text("GitHub থেকে অ্যাপ আপডেট", style = MaterialTheme.typography.titleMedium)
+                Text(
+                  text = "নতুন রিলিজ প্রকাশিত হলে ব্রাউজার থেকে সরাসরি নতুন APK ডাউনলোড ও আপডেট করুন",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Surface(color = EmeraldContainer, shape = RoundedCornerShape(50)) {
+              Text(
+                text = "v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
+                color = EmeraldBright,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+              )
+            }
+          }
+
+          OutlinedTextField(
+            value = repoInput,
+            onValueChange = { repoInput = it },
+            label = { Text("GitHub রিপোজিটরি (owner/repo বা URL)") },
+            placeholder = { Text("username/callsync") },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+            modifier = Modifier.fillMaxWidth().testTag("github_repo_input"),
+            colors =
+              OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = EmeraldPrimary,
+                unfocusedBorderColor = SlateBorder,
+              ),
+          )
+
+          Button(
+            onClick = { onCheckGitHubUpdate(repoInput) },
+            enabled = updateCheckState !is GitHubUpdateUiState.Checking && repoInput.isNotBlank(),
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(48.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("check_github_update_button"),
+            shape = RoundedCornerShape(12.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = EmeraldPrimary,
+                contentColor = MidnightNavy,
+              ),
+          ) {
+            if (updateCheckState is GitHubUpdateUiState.Checking) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = MidnightNavy,
+                strokeWidth = 2.dp,
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("যাচাই করা হচ্ছে...", fontWeight = FontWeight.Bold)
+            } else {
+              Icon(Icons.Rounded.SystemUpdate, contentDescription = null)
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("আপডেট চেক করুন", fontWeight = FontWeight.Bold)
+            }
+          }
+
+          when (updateCheckState) {
+            is GitHubUpdateUiState.Result -> {
+              val info = updateCheckState.info
+              Surface(
+                color =
+                  if (info.updateAvailable) AmberContainer.copy(alpha = 0.35f)
+                  else EmeraldContainer.copy(alpha = 0.35f),
+                shape = MaterialTheme.shapes.medium,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .border(
+                      1.dp,
+                      if (info.updateAvailable) AmberWarning.copy(alpha = 0.5f)
+                      else EmeraldBright.copy(alpha = 0.45f),
+                      MaterialTheme.shapes.medium,
+                    ),
+              ) {
+                Column(
+                  modifier = Modifier.padding(12.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    text =
+                      if (info.updateAvailable) {
+                        "নতুন আপডেট পাওয়া গেছে: ${info.tagName} (${info.releaseName})"
+                      } else {
+                        "আপনার অ্যাপটি সর্বশেষ ভার্সনে আছে (${info.tagName}) ✓"
+                      },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (info.updateAvailable) AmberWarning else EmeraldBright,
+                  )
+                  if (info.notes.isNotBlank()) {
+                    Text(
+                      text = info.notes.take(260),
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 4,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  OutlinedButton(
+                    onClick = { onOpenReleaseUrl(info.htmlUrl) },
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("open_github_release_button"),
+                    shape = RoundedCornerShape(10.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.OpenInNew,
+                      contentDescription = null,
+                      tint = CyanSecondary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                      text =
+                        if (info.updateAvailable) "ব্রাউজারে নতুন APK রিলিজ খুলুন"
+                        else "GitHub Release পেজ দেখুন",
+                      color = CyanSecondary,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                  }
+                }
+              }
+            }
+            is GitHubUpdateUiState.Error -> {
+              Text(
+                text = updateCheckState.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = CoralError,
+              )
+            }
+            else -> {}
+          }
+        }
+      }
+    }
+
+    // 6. Recent Webhook Upload Logs
     item {
       Text(
         text = "সাম্প্রতিক ওয়েবসাইট ট্রান্সমিশন লগ",

@@ -11,8 +11,9 @@ import com.example.data.LocalPrefsStore
 import com.example.model.CallDirection
 
 /**
- * Coordinates call-state transitions from both [PhoneStateReceiver] and [CallMonitorService]
- * so calls placed or received via the device's default Phone app are recorded once per call.
+ * Coordinates call-state transitions from [PhoneStateReceiver], [CallMonitorService], and
+ * [CallSyncScreeningService] so incoming calls start auto-recording cleanly as soon as answered
+ * (OFFHOOK) with resolved phone numbers and contact names.
  */
 object CallStateCoordinator {
   private const val TAG = "CallStateCoord"
@@ -21,6 +22,8 @@ object CallStateCoordinator {
   private val lock = Any()
   @Volatile private var activeCallTriggeredRecording: Boolean = false
   @Volatile private var lastSeenDirection: CallDirection? = null
+  @Volatile private var lastRingingNumber: String = ""
+  @Volatile private var lastRingingContactName: String = ""
   @Volatile private var lastOffhookAtElapsedMs: Long = 0L
 
   fun handleTelephonyState(context: Context, state: Int, source: String) {
@@ -31,9 +34,15 @@ object CallStateCoordinator {
     }
   }
 
-  fun onRinging() {
+  fun onRinging(incomingNumber: String = "", contactName: String = "") {
     synchronized(lock) {
       lastSeenDirection = CallDirection.INCOMING
+      if (incomingNumber.isNotBlank()) {
+        lastRingingNumber = incomingNumber.trim()
+      }
+      if (contactName.isNotBlank()) {
+        lastRingingContactName = contactName.trim()
+      }
     }
   }
 
@@ -66,6 +75,7 @@ object CallStateCoordinator {
       val inferredDirection =
         when {
           recentDial != null -> CallDirection.OUTGOING
+          lastSeenDirection == CallDirection.INCOMING -> CallDirection.INCOMING
           screenedCall != null && screenedCall.second.isNotBlank() ->
             CallDirection.safeValueOf(screenedCall.second)
           lastSeenDirection != null -> lastSeenDirection!!
@@ -75,13 +85,24 @@ object CallStateCoordinator {
       phoneNumber =
         when {
           recentDial != null -> recentDial.first
+          lastRingingNumber.isNotBlank() && inferredDirection == CallDirection.INCOMING ->
+            lastRingingNumber
           screenedCall != null && screenedCall.first.isNotBlank() -> screenedCall.first
           inferredDirection == CallDirection.INCOMING -> "ইনকামিং কল"
           else -> "ডিফল্ট কল"
         }
-      contactName = recentDial?.second.orEmpty()
+
+      val resolvedContact =
+        recentDial?.second?.takeIf { it.isNotBlank() }
+          ?: lastRingingContactName.takeIf { it.isNotBlank() }
+          ?: screenedCall?.third?.takeIf { it.isNotBlank() }
+          ?: CallDetailsResolver.resolveContactName(appCtx, phoneNumber)
+
+      contactName = resolvedContact
       direction = inferredDirection
       lastSeenDirection = null
+      lastRingingNumber = ""
+      lastRingingContactName = ""
       activeCallTriggeredRecording = true
     }
 
@@ -98,6 +119,8 @@ object CallStateCoordinator {
     val shouldStop: Boolean
     synchronized(lock) {
       lastSeenDirection = null
+      lastRingingNumber = ""
+      lastRingingContactName = ""
       shouldStop = activeCallTriggeredRecording || RecorderStateHolder.state.value.activeRecording
       activeCallTriggeredRecording = false
     }

@@ -5,6 +5,8 @@ import com.example.R
 import com.example.model.AudioQuality
 import com.example.model.CallDirection
 import com.example.model.CallRecording
+import com.example.model.DevicePlatform
+import com.example.model.RegisteredDevice
 import com.example.model.UploadStatus
 import com.example.model.UserConfig
 import com.example.model.WebhookLog
@@ -221,6 +223,8 @@ class CallSyncRepository(
           "audioUrl" to recording.audioUrl.take(1000),
           "audioChunkCount" to recording.audioChunkCount.coerceIn(0L, 50L),
           "audioMimeType" to recording.audioMimeType.ifBlank { "audio/mp4" }.take(60),
+          "deviceId" to recording.deviceId.trim().take(128),
+          "deviceName" to recording.deviceName.trim().take(80),
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
@@ -652,6 +656,143 @@ class CallSyncRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.CREATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  fun observeDevices(userId: String): Flow<List<RegisteredDevice>> = flow {
+    val uid = requireUserId()
+    check(uid == userId) { "Signed-in user mismatch" }
+    val path = "users/$userId/devices"
+    emitAll(
+      db.collection("users")
+        .document(userId)
+        .collection("devices")
+        .snapshots(MetadataChanges.INCLUDE)
+        .map { snapshot ->
+          snapshot
+            .toObjects(
+              RegisteredDevice::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+            .sortedByDescending { it.lastSeenAt ?: it.updatedAt ?: Timestamp(0, 0) }
+        }
+        .catch { error ->
+          logListenerError(error, OperationType.LIST, path, userId)
+          throw error
+        }
+    )
+  }
+
+  suspend fun upsertCurrentDevice(
+    userId: String,
+    deviceId: String,
+    localDeviceName: String,
+    deviceModel: String,
+    osVersion: String,
+    autoRecordEnabled: Boolean,
+  ): Result<String> {
+    val safeId = deviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128)
+    val docPath = "users/$userId/devices/$safeId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user write blocked" }
+      require(safeId.isNotBlank()) { "Device ID required" }
+
+      val cleanModel = deviceModel.trim().ifBlank { "Android Phone" }.take(80)
+      val cleanName = localDeviceName.trim().ifBlank { cleanModel }.take(80)
+      val cleanOs = osVersion.trim().ifBlank { "Android" }.take(60)
+
+      val docRef = db.collection("users").document(userId).collection("devices").document(safeId)
+      val existing = docRef.get().await()
+      if (!existing.exists()) {
+        val payload =
+          mapOf(
+            "userId" to uid,
+            "deviceId" to safeId,
+            "deviceName" to cleanName,
+            "deviceModel" to cleanModel,
+            "osVersion" to cleanOs,
+            "platform" to DevicePlatform.ANDROID.name,
+            "autoRecordEnabled" to autoRecordEnabled,
+            "active" to true,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "lastSeenAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        docRef.set(payload).await()
+        Result.success(cleanName)
+      } else {
+        val remoteName = existing.getString("deviceName")?.trim().orEmpty()
+        docRef
+          .update(
+            mapOf(
+              "deviceModel" to cleanModel,
+              "osVersion" to cleanOs,
+              "platform" to DevicePlatform.ANDROID.name,
+              "autoRecordEnabled" to autoRecordEnabled,
+              "active" to true,
+              "lastSeenAt" to FieldValue.serverTimestamp(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          .await()
+        Result.success(remoteName.ifBlank { cleanName })
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun renameDevice(
+    userId: String,
+    deviceId: String,
+    newName: String,
+  ): Result<Unit> {
+    val safeId = deviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128)
+    val docPath = "users/$userId/devices/$safeId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user write blocked" }
+      val cleanName = newName.trim().take(80)
+      require(safeId.isNotBlank() && cleanName.isNotEmpty()) { "Valid device name required" }
+
+      db.collection("users")
+        .document(userId)
+        .collection("devices")
+        .document(safeId)
+        .update(
+          mapOf(
+            "deviceName" to cleanName,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun removeDevice(userId: String, deviceId: String): Result<Unit> {
+    val safeId = deviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128)
+    val docPath = "users/$userId/devices/$safeId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user delete blocked" }
+      require(safeId.isNotBlank()) { "Device ID required" }
+      db.collection("users").document(userId).collection("devices").document(safeId).delete().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, docPath)
       Result.failure(e)
     }
   }

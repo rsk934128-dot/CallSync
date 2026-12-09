@@ -63,8 +63,24 @@ service cloud.firestore {
               (!('audioUrl' in data) || (data.audioUrl is string && data.audioUrl.size() <= 1000)) &&
               (!('audioChunkCount' in data) || (data.audioChunkCount is int && data.audioChunkCount >= 0 && data.audioChunkCount <= 50)) &&
               (!('audioMimeType' in data) || (data.audioMimeType is string && data.audioMimeType.size() <= 60)) &&
+              (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128)) &&
+              (!('deviceName' in data) || (data.deviceName is string && data.deviceName.size() <= 80)) &&
               data.createdAt is timestamp && data.createdAt <= request.time &&
               data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRegisteredDevice(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128 &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
+             data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 80 &&
+             data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 60 &&
+             data.platform in ['ANDROID', 'WEB'] &&
+             data.autoRecordEnabled is bool &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.lastSeenAt is timestamp && data.lastSeenAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidAudioChunk(data, userId, recordingId) {
@@ -115,7 +131,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(recordingId) &&
                          incoming().keys().hasAll(['userId', 'phoneNumber', 'contactName', 'callDirection', 'durationSeconds', 'fileSizeBytes', 'localFilePath', 'fileName', 'notes', 'uploadStatus', 'webhookEndpoint', 'httpResponseCode', 'serverResponse', 'uploadedAtEpochMs', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'phoneNumber', 'contactName', 'callDirection', 'durationSeconds', 'fileSizeBytes', 'localFilePath', 'fileName', 'notes', 'tags', 'uploadStatus', 'webhookEndpoint', 'httpResponseCode', 'serverResponse', 'uploadedAtEpochMs', 'audioUrl', 'audioChunkCount', 'audioMimeType', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'phoneNumber', 'contactName', 'callDirection', 'durationSeconds', 'fileSizeBytes', 'localFilePath', 'fileName', 'notes', 'tags', 'uploadStatus', 'webhookEndpoint', 'httpResponseCode', 'serverResponse', 'uploadedAtEpochMs', 'audioUrl', 'audioChunkCount', 'audioMimeType', 'deviceId', 'deviceName', 'createdAt', 'updatedAt']) &&
                          isValidCallRecording(incoming(), userId);
 
         allow update: if isOwner(userId) &&
@@ -149,6 +165,32 @@ service cloud.firestore {
 
           allow delete: if isOwner(userId) && isValidId(recordingId) && isValidId(chunkId);
         }
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         incoming().deviceId == deviceId &&
+                         incoming().keys().hasAll(['userId', 'deviceId', 'deviceName', 'deviceModel', 'osVersion', 'platform', 'autoRecordEnabled', 'active', 'createdAt', 'lastSeenAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'deviceId', 'deviceName', 'deviceModel', 'osVersion', 'platform', 'autoRecordEnabled', 'active', 'createdAt', 'lastSeenAt', 'updatedAt']) &&
+                         isValidRegisteredDevice(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidRegisteredDevice(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().deviceId == existing().deviceId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['deviceModel', 'osVersion', 'platform', 'autoRecordEnabled', 'active', 'lastSeenAt', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'deviceModel', 'osVersion', 'platform', 'autoRecordEnabled', 'active', 'lastSeenAt', 'updatedAt'])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(deviceId);
       }
 
       match /upload_logs/{logId} {

@@ -7,8 +7,8 @@ import com.example.data.LocalPrefsStore
 import com.example.model.CallDirection
 
 /**
- * Receives incoming and outgoing call metadata (including phone number and direction)
- * whenever calls are made or received in the device's default Calling app.
+ * Receives incoming and outgoing call metadata (including phone number, contact name, and
+ * direction) whenever calls are made or received in the device's default Calling app.
  */
 class CallSyncScreeningService : CallScreeningService() {
   override fun onScreenCall(callDetails: Call.Details) {
@@ -24,7 +24,11 @@ class CallSyncScreeningService : CallScreeningService() {
         CallDirection.INCOMING
       }
 
-    LocalPrefsStore(this).saveDefaultCallDetails(rawHandle, direction.name)
+    val contactName = CallDetailsResolver.resolveContactName(this, rawHandle)
+    LocalPrefsStore(this).saveDefaultCallDetails(rawHandle, direction.name, contactName)
+    if (direction == CallDirection.INCOMING) {
+      CallStateCoordinator.onRinging(rawHandle, contactName)
+    }
     respondToCall(callDetails, CallResponse.Builder().build())
   }
 }

@@ -3,27 +3,36 @@ package com.example.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CallSyncRepository
+import com.example.data.GitHubUpdateChecker
+import com.example.data.GitHubUpdateUiState
 import com.example.data.LocalPrefsStore
 import com.example.data.WebsiteWebhookUploader
 import com.example.model.AudioQuality
 import com.example.model.CallDirection
 import com.example.model.CallRecording
+import com.example.model.RegisteredDevice
 import com.example.model.UploadStatus
 import com.example.model.UserConfig
 import com.example.model.WebhookLog
 import com.example.recording.AudioPlaybackManager
+import com.example.recording.CallMonitorService
 import com.example.recording.CallRecorderService
+import com.example.recording.DeviceIdentityManager
 import com.example.recording.HiddenVaultStorage
 import com.example.recording.LiveRecorderState
 import com.example.recording.PlaybackState
 import com.example.recording.RecorderStateHolder
+import com.example.ui.security.AppLockController
 import com.google.firebase.firestore.FirebaseFirestoreException
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +45,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 sealed interface UiState<out T> {
   data object Loading : UiState<Nothing>
@@ -55,6 +65,7 @@ class CallSyncViewModel(
 
   private val appContext = appContext.applicationContext
   private val playbackManager = AudioPlaybackManager(viewModelScope)
+  val currentDeviceId: String = DeviceIdentityManager.getDeviceId(this.appContext)
   val playbackState: StateFlow<PlaybackState> = playbackManager.state
   val liveRecorderState: StateFlow<LiveRecorderState> = RecorderStateHolder.state
 
@@ -72,6 +83,12 @@ class CallSyncViewModel(
 
   private val _lastTestResult = MutableStateFlow<String?>(null)
   val lastTestResult: StateFlow<String?> = _lastTestResult.asStateFlow()
+
+  private val _githubRepoSlug = MutableStateFlow(prefsStore.githubRepoSlug)
+  val githubRepoSlug: StateFlow<String> = _githubRepoSlug.asStateFlow()
+
+  private val _updateCheckState = MutableStateFlow<GitHubUpdateUiState>(GitHubUpdateUiState.Idle)
+  val updateCheckState: StateFlow<GitHubUpdateUiState> = _updateCheckState.asStateFlow()
 
   private val cloudSyncMutex = Mutex()
   private val autoSyncedAttemptIds = HashSet<String>()
@@ -146,9 +163,53 @@ class CallSyncViewModel(
         initialValue = UiState.Loading,
       )
 
+  val devicesState: StateFlow<UiState<List<RegisteredDevice>>> =
+    repository
+      .observeDevices(currentUserId)
+      .onEach { list ->
+        val mine = list.firstOrNull { it.deviceId == currentDeviceId }
+        if (mine != null && mine.deviceName.isNotBlank()) {
+          DeviceIdentityManager.saveDeviceAlias(appContext, mine.deviceName)
+        }
+      }
+      .map<List<RegisteredDevice>, UiState<List<RegisteredDevice>>> { UiState.Success(it) }
+      .catch { error ->
+        val firestoreError =
+          generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, "Error observing devices", rootError)
+        emit(UiState.Error(rootError.message ?: "ডিভাইস তালিকা লোড করা যায়নি"))
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading,
+      )
+
   init {
     viewModelScope.launch {
       repository.ensureDefaultConfig(currentUserId, userEmail, userDisplayName)
+      registerCurrentDeviceHeartbeat()
+    }
+  }
+
+  private suspend fun registerCurrentDeviceHeartbeat(autoRecordOverride: Boolean? = null) {
+    val result =
+      repository.upsertCurrentDevice(
+        userId = currentUserId,
+        deviceId = currentDeviceId,
+        localDeviceName = DeviceIdentityManager.getDeviceName(appContext),
+        deviceModel = DeviceIdentityManager.getDeviceModel(),
+        osVersion = DeviceIdentityManager.getOsVersionLabel(),
+        autoRecordEnabled = autoRecordOverride ?: prefsStore.autoRecordCalls,
+      )
+    result.getOrNull()?.let { authoritativeName ->
+      if (authoritativeName.isNotBlank()) {
+        DeviceIdentityManager.saveDeviceAlias(appContext, authoritativeName)
+      }
     }
   }
 
@@ -253,6 +314,10 @@ class CallSyncViewModel(
 
   fun seekAudio(positionMs: Int) {
     playbackManager.seekTo(positionMs)
+  }
+
+  fun toggleSpeechBoost() {
+    playbackManager.toggleSpeechBoost()
   }
 
   fun uploadRecordingToWebsite(recording: CallRecording) {
@@ -465,9 +530,40 @@ class CallSyncViewModel(
           autoUploadToWebsite = autoUploadToWebsite,
           audioQuality = audioQuality,
         )
+      registerCurrentDeviceHeartbeat(autoRecordOverride = autoRecordCalls)
       _actionMessage.value =
         if (result.isSuccess) "ওয়েবসাইট ও রেকর্ডিং সেটিংস ডাটাবেসে সংরক্ষিত হয়েছে"
         else result.exceptionOrNull()?.localizedMessage ?: "সেটিংস সংরক্ষণ করা যায়নি"
+    }
+  }
+
+  fun renameDevice(deviceId: String, newName: String) {
+    val cleanName = newName.trim().take(80)
+    if (cleanName.isBlank()) {
+      _actionMessage.value = "ডিভাইসের একটি নাম লিখুন"
+      return
+    }
+    viewModelScope.launch {
+      if (deviceId == currentDeviceId) {
+        DeviceIdentityManager.saveDeviceAlias(appContext, cleanName)
+      }
+      val result = repository.renameDevice(currentUserId, deviceId, cleanName)
+      _actionMessage.value =
+        if (result.isSuccess) "ডিভাইসের নাম পরিবর্তন হয়েছে ✓"
+        else result.exceptionOrNull()?.localizedMessage ?: "ডিভাইসের নাম আপডেট করা যায়নি"
+    }
+  }
+
+  fun removeDevice(deviceId: String) {
+    if (deviceId == currentDeviceId) {
+      _actionMessage.value = "বর্তমান সক্রিয় ডিভাইসটি এখান থেকে মুছবেন না"
+      return
+    }
+    viewModelScope.launch {
+      val result = repository.removeDevice(currentUserId, deviceId)
+      _actionMessage.value =
+        if (result.isSuccess) "ডিভাইসটি অ্যাকাউন্ট তালিকা থেকে সরানো হয়েছে"
+        else result.exceptionOrNull()?.localizedMessage ?: "ডিভাইস সরানো যায়নি"
     }
   }
 
@@ -516,6 +612,101 @@ class CallSyncViewModel(
         )
       }
       _isTestingWebhook.value = false
+    }
+  }
+
+  fun prepareAndLaunchUninstall(
+    activityContext: Context,
+    clearLocalVault: Boolean,
+    unregisterDevice: Boolean,
+  ) {
+    viewModelScope.launch {
+      playbackManager.stop()
+      CallRecorderService.stopRecording(appContext)
+      prefsStore.autoRecordCalls = false
+      CallMonitorService.stop(appContext)
+
+      if (clearLocalVault) {
+        withContext(Dispatchers.IO) {
+          HiddenVaultStorage.clearAllHiddenFiles(appContext)
+        }
+      }
+      if (unregisterDevice) {
+        repository.removeDevice(currentUserId, currentDeviceId)
+      }
+
+      val pkgUri = Uri.fromParts("package", appContext.packageName, null)
+      AppLockController.suppressNextBackgroundLock()
+      val launched =
+        try {
+          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            val deleteIntent =
+              Intent(Intent.ACTION_DELETE, pkgUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              }
+            activityContext.startActivity(deleteIntent)
+          } else {
+            val detailsIntent =
+              Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              }
+            activityContext.startActivity(detailsIntent)
+          }
+          true
+        } catch (_: Exception) {
+          try {
+            val fallbackIntent =
+              Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              }
+            activityContext.startActivity(fallbackIntent)
+            true
+          } catch (_: Exception) {
+            false
+          }
+        }
+
+      _actionMessage.value =
+        if (launched) {
+          "ব্যাকগ্রাউন্ড মনিটর বন্ধ করা হয়েছে — এবার 'Uninstall' ট্যাপ করে অ্যাপটি মুছে ফেলুন"
+        } else {
+          "ফোনের Settings → Apps → CallSync থেকে Uninstall করতে পারবেন"
+        }
+    }
+  }
+
+  fun checkGitHubUpdate(repoInput: String) {
+    val cleanSlug = GitHubUpdateChecker.normalizeRepoSlug(repoInput)
+    if (cleanSlug == null) {
+      _updateCheckState.value =
+        GitHubUpdateUiState.Error("সঠিক GitHub রিপোজিটরি দিন (যেমন: username/callsync)")
+      return
+    }
+    prefsStore.githubRepoSlug = cleanSlug
+    _githubRepoSlug.value = cleanSlug
+    viewModelScope.launch {
+      _updateCheckState.value = GitHubUpdateUiState.Checking
+      val result = GitHubUpdateChecker.checkLatestRelease(cleanSlug)
+      _updateCheckState.value =
+        result.fold(
+          onSuccess = { GitHubUpdateUiState.Result(it) },
+          onFailure = { GitHubUpdateUiState.Error(it.message ?: "আপডেট যাচাই করা যায়নি") },
+        )
+    }
+  }
+
+  fun openGitHubReleaseInBrowser(activityContext: Context, url: String) {
+    val cleanUrl = url.trim()
+    if (!cleanUrl.startsWith("https://")) return
+    AppLockController.suppressNextBackgroundLock()
+    try {
+      val intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+      activityContext.startActivity(intent)
+    } catch (_: Exception) {
+      _actionMessage.value = "ব্রাউজার চালু করা যায়নি — লিংক: $cleanUrl"
     }
   }
 
