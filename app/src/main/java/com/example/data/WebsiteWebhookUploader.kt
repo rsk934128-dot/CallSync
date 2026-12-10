@@ -59,7 +59,8 @@ class WebsiteWebhookUploader(
 
       val startNs = System.nanoTime()
       try {
-        val audioMediaType = "audio/mp4".toMediaType()
+        val audioMediaType =
+          recording.audioMimeType.trim().ifBlank { "audio/mp4" }.toMediaType()
         val multipartBody =
           MultipartBody.Builder()
             .setType(MultipartBody.FORM)

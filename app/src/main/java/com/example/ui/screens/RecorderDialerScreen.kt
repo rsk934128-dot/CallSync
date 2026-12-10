@@ -85,6 +85,10 @@ import com.example.model.RegisteredDevice
 import com.example.model.UploadStatus
 import com.example.model.UserConfig
 import com.example.recording.LiveRecorderState
+import com.example.shizuku.ShizukuUiState
+import com.example.ui.DeviceFolderUiState
+import com.example.ui.components.DeviceCallFolderCard
+import com.example.ui.components.PermissionSetupGuideDialog
 import com.example.ui.security.AppLockSettingsCard
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWarning
@@ -118,11 +122,25 @@ fun RecorderDialerScreen(
   hasCallScreeningRole: Boolean,
   isIgnoringBatteryOpt: Boolean,
   hasAccessibilityService: Boolean = false,
+  shizukuState: ShizukuUiState = ShizukuUiState(),
   autoSpeakerDuringCall: Boolean,
   onRequestPermissions: () -> Unit,
   onRequestCallScreeningRole: () -> Unit,
   onOpenBatterySettings: () -> Unit,
   onOpenAccessibilitySettings: () -> Unit = {},
+  onOpenAppInfoForRestrictedSettings: () -> Unit = {},
+  onOpenAutoLaunchSettings: () -> Unit = {},
+  onOpenShizukuApp: () -> Unit = {},
+  onRequestShizukuPermission: () -> Unit = {},
+  onProvisionViaShizuku: () -> Unit = {},
+  deviceFolderState: DeviceFolderUiState = DeviceFolderUiState(),
+  onPickDeviceCallFolder: () -> Unit = {},
+  onSyncDeviceCallFolderNow: () -> Unit = {},
+  onToggleAutoImportDeviceFolder: (Boolean) -> Unit = {},
+  onToggleHideDeviceFolderNomedia: (Boolean) -> Unit = {},
+  onToggleMoveAndHideDeviceFiles: (Boolean) -> Unit = {},
+  onTogglePreferDeviceRecorder: (Boolean) -> Unit = {},
+  onDisconnectDeviceCallFolder: () -> Unit = {},
   onToggleAutoRecord: (Boolean) -> Unit,
   onToggleAutoSpeaker: (Boolean) -> Unit,
   onRenameDevice: (deviceId: String, newName: String) -> Unit = { _, _ -> },
@@ -263,43 +281,133 @@ fun RecorderDialerScreen(
       }
     }
 
-    // 2. Runtime Permission Banner
-    if (!permissionsGranted) {
+    // 2. Smart Sequential Permission Checklist & One-Tap Setup Banner
+    val totalPermissionSteps = if (supportsCallScreeningRole) 4 else 3
+    val grantedPermissionSteps =
+      listOfNotNull(
+        permissionsGranted,
+        hasAccessibilityService,
+        isIgnoringBatteryOpt,
+        if (supportsCallScreeningRole) hasCallScreeningRole else null,
+      ).count { it }
+    val allEssentialPermissionsGranted = grantedPermissionSteps == totalPermissionSteps
+
+    if (!allEssentialPermissionsGranted) {
       item {
+        val nextStepLabel =
+          when {
+            !permissionsGranted -> "১. মাইক্রোফোন ও কল অনুমতি দিন"
+            supportsCallScreeningRole && !hasCallScreeningRole -> "২. Caller ID রোল যুক্ত করুন"
+            !hasAccessibilityService -> "৩. Accessibility ও Restricted আনলক করুন"
+            else -> "৪. ব্যাকগ্রাউন্ড ব্যাটারি অনুমতি দিন"
+          }
+        val onNextStepAction: () -> Unit = {
+          when {
+            !permissionsGranted -> onRequestPermissions()
+            supportsCallScreeningRole && !hasCallScreeningRole -> onRequestCallScreeningRole()
+            !hasAccessibilityService -> showAccessibilityDialog = true
+            else -> onOpenBatterySettings()
+          }
+        }
+
         Card(
           modifier =
-            Modifier.fillMaxWidth().border(1.dp, AmberWarning.copy(alpha = 0.5f), MaterialTheme.shapes.medium),
+            Modifier.fillMaxWidth()
+              .border(1.dp, AmberWarning.copy(alpha = 0.55f), MaterialTheme.shapes.medium),
           shape = MaterialTheme.shapes.medium,
-          colors = CardDefaults.cardColors(containerColor = AmberContainer.copy(alpha = 0.5f)),
+          colors = CardDefaults.cardColors(containerColor = AmberContainer.copy(alpha = 0.42f)),
         ) {
-          Row(
+          Column(
             modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Security,
-              contentDescription = null,
-              tint = AmberWarning,
-              modifier = Modifier.size(28.dp),
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text(
-                text = "কল ও অডিও রেকর্ডিং অনুমতি প্রয়োজন",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Security,
+                contentDescription = null,
+                tint = AmberWarning,
+                modifier = Modifier.size(26.dp),
               )
-              Text(
-                text = "অটো কল রেকর্ড, স্পষ্ট ভয়েস ক্যাপচার এবং কলারের নম্বর ও নাম দেখাতে মাইক্রোফোন, ফোন, কল লগ ও কন্ট্যাক্ট অনুমতি দিন।",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = "অ্যাপ পারমিশন সেটআপ ($grantedPermissionSteps/$totalPermissionSteps সম্পন্ন)",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text =
+                    "অটো-রেকর্ডিং, স্পষ্ট ভয়েস এবং স্ক্রিন বন্ধ অবস্থায় কাজ করার জন্য নিচের ধাপগুলো চালু করুন।",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              PermissionStatusPill(
+                label = "মাইক ও কল",
+                granted = permissionsGranted,
+                modifier = Modifier.weight(1f),
+              )
+              PermissionStatusPill(
+                label = "Accessibility",
+                granted = hasAccessibilityService,
+                modifier = Modifier.weight(1f),
+              )
+              PermissionStatusPill(
+                label = "ব্যাটারি",
+                granted = isIgnoringBatteryOpt,
+                modifier = Modifier.weight(1f),
               )
             }
-            FilledTonalButton(
-              onClick = onRequestPermissions,
-              modifier = Modifier.minimumInteractiveComponentSize().testTag("grant_permissions_button"),
+
+            Button(
+              onClick = onNextStepAction,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .minimumInteractiveComponentSize()
+                  .testTag(if (!permissionsGranted) "grant_permissions_button" else "next_permission_action_button"),
+              shape = RoundedCornerShape(12.dp),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = EmeraldPrimary,
+                  contentColor = MidnightNavy,
+                ),
             ) {
-              Text("অনুমতি দিন")
+              Text(text = nextStepLabel, fontWeight = FontWeight.Bold)
+            }
+
+            if (shizukuState.isBinderAlive) {
+              FilledTonalButton(
+                onClick = {
+                  if (shizukuState.isReadyToProvision) onProvisionViaShizuku()
+                  else onRequestShizukuPermission()
+                },
+                enabled = !shizukuState.isProvisioning,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("banner_shizuku_action_button"),
+                shape = RoundedCornerShape(12.dp),
+              ) {
+                Text(
+                  text =
+                    when {
+                      shizukuState.isProvisioning -> "Shizuku দিয়ে চালু হচ্ছে..."
+                      shizukuState.isReadyToProvision ->
+                        "Shizuku দিয়ে সব পারমিশন ১-ক্লিকে চালু করুন"
+                      else -> "Shizuku অনুমতি দিন (অটো-সেটআপ)"
+                    },
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
             }
           }
         }
@@ -581,6 +689,39 @@ fun RecorderDialerScreen(
           }
 
           DefaultDialerSetupRow(
+            title = "Shizuku (অটো পারমিশন ও Restricted আনলক)",
+            subtitle =
+              when {
+                shizukuState.isReadyToProvision -> {
+                  val mode = if (shizukuState.isRootMode) "Root" else "ADB"
+                  "সংযুক্ত আছে ($mode) — ১-ক্লিকে Restricted Settings, Accessibility ও সব পারমিশন চালু করুন"
+                }
+                shizukuState.isBinderAlive ->
+                  "Shizuku সার্ভিস চালু আছে — অটো-সেটআপের জন্য অনুমতি দিন"
+                shizukuState.isAppInstalled ->
+                  "Shizuku অ্যাপ ইনস্টল আছে — অ্যাপ খুলে সার্ভিস Start করুন"
+                else ->
+                  "সেটিংস ছাড়াই Android 13–15 Restricted ও Accessibility চালু করতে Shizuku ব্যবহার করুন"
+              },
+            done = shizukuState.isReadyToProvision && allEssentialPermissionsGranted,
+            actionLabel =
+              when {
+                shizukuState.isReadyToProvision ->
+                  if (shizukuState.isProvisioning) "চালু হচ্ছে..." else "সব চালু করুন"
+                shizukuState.isBinderAlive -> "অনুমতি দিন"
+                else -> "Shizuku খুলুন"
+              },
+            onAction = {
+              when {
+                shizukuState.isReadyToProvision -> onProvisionViaShizuku()
+                shizukuState.isBinderAlive -> onRequestShizukuPermission()
+                else -> onOpenShizukuApp()
+              }
+            },
+            testTag = "shizuku_action_button",
+          )
+
+          DefaultDialerSetupRow(
             title = "অটো-রেকর্ড ও স্পষ্ট কল ভয়েস (Accessibility)",
             subtitle =
               if (hasAccessibilityService)
@@ -588,9 +729,22 @@ fun RecorderDialerScreen(
               else
                 "নোটিফিকেশন ছাড়াই ব্যাকগ্রাউন্ড অটো-রেকর্ড এবং কলের অপর পাশের কথা শুনতে একবার চালু করুন",
             done = hasAccessibilityService,
-            actionLabel = "চালু করুন",
+            actionLabel = "সেটআপ গাইড",
             onAction = { showAccessibilityDialog = true },
             testTag = "enable_accessibility_button",
+          )
+
+          DefaultDialerSetupRow(
+            title = "Restricted Settings ও Auto-Launch (Realme/OPPO/MI)",
+            subtitle =
+              if (hasAccessibilityService)
+                "Accessibility সুইচ বন্ধ বা কল মিস হলে এখান থেকে App Info ও Auto-launch খুলুন"
+              else
+                "Accessibility বাটন ধূসর/বন্ধ দেখালে: App Info → ⋮ মেনু → Allow restricted settings দিন",
+            done = false,
+            actionLabel = "খুলুন",
+            onAction = { showAccessibilityDialog = true },
+            testTag = "open_restricted_autolaunch_guide_button",
           )
 
           if (supportsCallScreeningRole) {
@@ -688,6 +842,20 @@ fun RecorderDialerScreen(
           }
         }
       }
+    }
+
+    // 5b. Built-in Device Call Recorder Folder Sync & Hide Card
+    item {
+      DeviceCallFolderCard(
+        state = deviceFolderState,
+        onPickFolder = onPickDeviceCallFolder,
+        onSyncNow = onSyncDeviceCallFolderNow,
+        onToggleAutoImport = onToggleAutoImportDeviceFolder,
+        onToggleHideFolderNomedia = onToggleHideDeviceFolderNomedia,
+        onToggleMoveAndHideOriginal = onToggleMoveAndHideDeviceFiles,
+        onTogglePreferSystemRecorder = onTogglePreferDeviceRecorder,
+        onDisconnectFolder = onDisconnectDeviceCallFolder,
+      )
     }
 
     // 6. App Lock & Privacy Card
@@ -931,39 +1099,18 @@ fun RecorderDialerScreen(
   }
 
   if (showAccessibilityDialog) {
-    AlertDialog(
-      onDismissRequest = { showAccessibilityDialog = false },
-      title = { Text("CallSync কল অডিও সহায়ক (Accessibility)") },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            text =
-              "Android 10+ নিরাপত্তা নীতির কারণে সাধারণ ব্যাকগ্রাউন্ড অ্যাপ কলের সময় অটো-রেকর্ড শুরু করতে পারে না এবং ফোনের সিস্টেম কলের অডিও মিউট (নীরব) করে দেয়।",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Text(
-            text =
-              "সেটিংস থেকে 'CallSync কল অডিও সহায়ক' চালু করলে:\n• নোটিফিকেশনে ট্যাপ না করেই কল আসার সাথে সাথে অটো-রেকর্ড হবে\n• কল চলাকালে কলের কথা ও স্পিকার অডিও স্পষ্ট রেকর্ড হবে\n• CallSync কখনোই আপনার স্ক্রিনের কোনো লেখা বা ব্যক্তিগত তথ্য পড়ে না বা সংগ্রহ করে না।",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-        }
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            showAccessibilityDialog = false
-            onOpenAccessibilitySettings()
-          },
-          modifier = Modifier.testTag("confirm_open_accessibility_button"),
-        ) {
-          Text("সেটিংস খুলুন")
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showAccessibilityDialog = false }) { Text("বাতিল") }
-      },
+    PermissionSetupGuideDialog(
+      hasAccessibilityService = hasAccessibilityService,
+      isIgnoringBatteryOpt = isIgnoringBatteryOpt,
+      shizukuState = shizukuState,
+      onOpenShizukuApp = onOpenShizukuApp,
+      onRequestShizukuPermission = onRequestShizukuPermission,
+      onProvisionViaShizuku = onProvisionViaShizuku,
+      onOpenAppInfoForRestrictedSettings = onOpenAppInfoForRestrictedSettings,
+      onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+      onOpenAutoLaunchSettings = onOpenAutoLaunchSettings,
+      onOpenBatterySettings = onOpenBatterySettings,
+      onDismiss = { showAccessibilityDialog = false },
     )
   }
 }
@@ -1094,4 +1241,42 @@ fun formatDurationMmSs(totalSeconds: Long): String {
   val mins = totalSeconds / 60
   val secs = totalSeconds % 60
   return String.format(Locale.US, "%02d:%02d", mins, secs)
+}
+
+@Composable
+private fun PermissionStatusPill(
+  label: String,
+  granted: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = if (granted) EmeraldContainer.copy(alpha = 0.7f) else MidnightNavy.copy(alpha = 0.6f),
+    shape = RoundedCornerShape(10.dp),
+    modifier =
+      modifier.border(
+        width = 1.dp,
+        color = if (granted) EmeraldBright.copy(alpha = 0.5f) else SlateBorder,
+        shape = RoundedCornerShape(10.dp),
+      ),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Icon(
+        imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.Security,
+        contentDescription = null,
+        tint = if (granted) EmeraldBright else AmberWarning,
+        modifier = Modifier.size(13.dp),
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (granted) EmeraldBright else MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
 }

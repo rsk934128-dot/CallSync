@@ -107,6 +107,14 @@ object CallStateCoordinator {
     }
 
     Log.d(TAG, "Starting auto call recording via $source: $phoneNumber ($direction)")
+    if (prefs.preferDeviceRecorderOverMic &&
+      prefs.deviceCallFolderUri.isNotBlank() &&
+      prefs.autoImportDeviceCallFolder
+    ) {
+      Log.d(TAG, "Built-in device call recorder mode active; skipping CallSync mic capture")
+      return
+    }
+
     CallRecorderService.startRecording(
       context = appCtx,
       phoneNumber = phoneNumber,
@@ -116,6 +124,7 @@ object CallStateCoordinator {
   }
 
   fun onIdle(context: Context, source: String) {
+    val appCtx = context.applicationContext
     val shouldStop: Boolean
     synchronized(lock) {
       lastSeenDirection = null
@@ -126,7 +135,8 @@ object CallStateCoordinator {
     }
     if (shouldStop) {
       Log.d(TAG, "Stopping call recording on IDLE via $source")
-      CallRecorderService.stopRecording(context.applicationContext)
+      CallRecorderService.stopRecording(appCtx)
+      DeviceCallFolderImporter.scheduleImportAfterCallEnd(appCtx)
     }
   }
 }

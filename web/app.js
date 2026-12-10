@@ -108,6 +108,10 @@ const vaultDeviceCount = document.getElementById("vaultDeviceCount");
 const multiDeviceCountBadge = document.getElementById("multiDeviceCountBadge");
 const multiDeviceGrid = document.getElementById("multiDeviceGrid");
 const deviceFilterBar = document.getElementById("deviceFilterBar");
+const remoteFolderPathBadge = document.getElementById("remoteFolderPathBadge");
+const remoteSyncStatusLine = document.getElementById("remoteSyncStatusLine");
+const remoteFolderSyncBtn = document.getElementById("remoteFolderSyncBtn");
+const folderQuickChips = document.getElementById("folderQuickChips");
 const vaultDurationChartRoot = document.getElementById("vaultDurationChartRoot");
 const analyticsScopeTag = document.getElementById("analyticsScopeTag");
 
@@ -142,17 +146,26 @@ const applyBatchTagsBtn = document.getElementById("applyBatchTagsBtn");
 const cloudRecordingsList = document.getElementById("cloudRecordingsList");
 
 const PRESET_TAGS = ["গুরুত্বপূর্ণ", "ফলো-আপ", "ক্লায়েন্ট", "অর্ডার", "ব্যক্তিগত"];
+const DEVICE_FOLDER_CATEGORIES = [
+  "Call Recordings",
+  "Interview Recordings",
+  "Meeting Recordings",
+  "Standard Recordings",
+];
 
 let deferredInstallPrompt = null;
 let emailAuthMode = "login";
 let currentUser = null;
 let unsubscribeRecordings = null;
 let unsubscribeDevices = null;
+let unsubscribeUserConfig = null;
+let remoteSyncBusy = false;
 let cloudRecordings = [];
 let cloudDevices = [];
 let lastFilteredRecordings = [];
 let activeFilter = "ALL";
 let activeTagFilter = "";
+let activeFolderFilter = "";
 let activeDeviceFilter = "";
 let searchTerm = "";
 let draftEdit = null;
@@ -570,6 +583,7 @@ function renderCloudRecordings() {
   if (!cloudRecordingsList) return;
 
   renderDevicesUi();
+  renderFolderQuickChips();
   renderTagFilterBar();
 
   const totalSec = cloudRecordings.reduce((acc, r) => acc + Number(r.durationSeconds || 0), 0);
@@ -592,6 +606,9 @@ function renderCloudRecordings() {
     if (activeFilter === "HAS_NOTES") {
       if (!hasNotesOrTags) return false;
     } else if (activeFilter !== "ALL" && rec.callDirection !== activeFilter) {
+      return false;
+    }
+    if (activeFolderFilter && !matchesFolderCategory(rec, activeFolderFilter)) {
       return false;
     }
     if (
@@ -626,7 +643,9 @@ function renderCloudRecordings() {
     });
   });
 
-  const hasActiveFilter = Boolean(q || activeFilter !== "ALL" || activeTagFilter || activeDeviceFilter);
+  const hasActiveFilter = Boolean(
+    q || activeFilter !== "ALL" || activeTagFilter || activeFolderFilter || activeDeviceFilter
+  );
   clearCloudSearchBtn?.classList.toggle("hidden", !searchTerm);
   if (searchResultsMeta) {
     if (hasActiveFilter && cloudRecordings.length > 0) {
@@ -967,6 +986,142 @@ function subscribeUserDevices(user) {
   );
 }
 
+function matchesFolderCategory(rec, folderName) {
+  const target = String(folderName || "").trim().toLowerCase();
+  if (!target) return true;
+  const tags = sanitizeTagsList(rec?.tags).map((t) => t.toLowerCase());
+  if (tags.includes(target)) return true;
+  const hay = `${rec?.phoneNumber || ""} ${rec?.notes || ""}`.toLowerCase();
+  if (hay.includes(target)) return true;
+  return false;
+}
+
+function renderFolderQuickChips() {
+  if (!folderQuickChips) return;
+  const known = [...DEVICE_FOLDER_CATEGORIES];
+  for (const rec of cloudRecordings) {
+    for (const tag of sanitizeTagsList(rec.tags)) {
+      if (
+        /recordings$/i.test(tag) &&
+        !known.some((k) => k.toLowerCase() === tag.toLowerCase())
+      ) {
+        known.push(tag);
+      }
+    }
+  }
+  folderQuickChips.innerHTML = [
+    `<button class="tag-filter-chip ${
+      activeFolderFilter === "" ? "active" : ""
+    }" type="button" data-folder-filter="">সব ফোল্ডার (${cloudRecordings.length})</button>`,
+    ...known.map((folder) => {
+      const count = cloudRecordings.filter((r) => matchesFolderCategory(r, folder)).length;
+      const isActive = activeFolderFilter.toLowerCase() === folder.toLowerCase();
+      return `<button class="tag-filter-chip ${
+        isActive ? "active" : ""
+      }" type="button" data-folder-filter="${escapeHtml(folder)}">📁 ${escapeHtml(
+        folder
+      )} (${count})</button>`;
+    }),
+  ].join("");
+}
+
+function subscribeUserConfig(user) {
+  if (unsubscribeUserConfig) {
+    unsubscribeUserConfig();
+    unsubscribeUserConfig = null;
+  }
+  const userRef = doc(db, "users", user.uid);
+  unsubscribeUserConfig = onSnapshot(
+    userRef,
+    (snap) => {
+      const data = snap.exists() ? snap.data() : null;
+      const folderLabel = String(data?.remoteSyncFolderLabel || "").trim();
+      const syncStatus = String(data?.remoteSyncStatus || "").trim();
+
+      if (remoteFolderPathBadge) {
+        if (folderLabel) {
+          remoteFolderPathBadge.textContent = `ফোন ফোল্ডার: ${folderLabel} ✓`;
+          remoteFolderPathBadge.className = "tag";
+        } else {
+          remoteFolderPathBadge.textContent = "ফোনে ফোল্ডার সংযুক্ত নয়";
+          remoteFolderPathBadge.className = "tag amber";
+        }
+      }
+
+      if (remoteSyncStatusLine) {
+        if (syncStatus) {
+          remoteSyncStatusLine.textContent = `সর্বশেষ স্ট্যাটাস: ${syncStatus}`;
+        } else if (folderLabel) {
+          remoteSyncStatusLine.textContent = `সংযুক্ত ফোল্ডার (${folderLabel}) থেকে কল, ইন্টারভিউ, মিটিং ও স্ট্যান্ডার্ড রেকর্ডিং সিঙ্ক করতে ডান পাশের বাটনে চাপুন।`;
+        } else {
+          remoteSyncStatusLine.textContent =
+            "অ্যান্ড্রয়েড CallSync অ্যাপ থেকে একবার Music/Recordings ফোল্ডার সিলেক্ট করলে এখান থেকেই সরাসরি সব রেকর্ড আনতে পারবেন।";
+        }
+      }
+    },
+    (err) => {
+      console.warn("User config listener error:", err);
+    }
+  );
+}
+
+async function triggerRemotePhoneFolderSync() {
+  if (!currentUser || remoteSyncBusy) return;
+  remoteSyncBusy = true;
+  if (remoteFolderSyncBtn) {
+    remoteFolderSyncBtn.disabled = true;
+    remoteFolderSyncBtn.textContent = "ফোনে সিগন্যাল পাঠানো হচ্ছে...";
+  }
+  const userRef = doc(db, "users", currentUser.uid);
+  const nonce = Date.now();
+  try {
+    const snap = await getDoc(userRef);
+    if (!snap.exists()) {
+      await setDoc(userRef, {
+        userId: currentUser.uid,
+        email: (currentUser.email || "").slice(0, 150),
+        displayName: (currentUser.displayName || "").slice(0, 100),
+        webhookUrl: `${window.location.origin}/api/call-recordings`,
+        webhookAuthToken: "",
+        autoRecordCalls: true,
+        autoUploadToWebsite: true,
+        audioQuality: "HIGH",
+        remoteSyncNonce: nonce,
+        remoteSyncStatus: "ওয়েবসাইট থেকে রিমোট সিঙ্ক অনুরোধ পাঠানো হয়েছে...",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(userRef, {
+        remoteSyncNonce: nonce,
+        remoteSyncStatus: "ওয়েবসাইট থেকে রিমোট সিঙ্ক অনুরোধ পাঠানো হয়েছে...",
+        updatedAt: serverTimestamp(),
+      });
+    }
+    showToast("ফোনে রিমোট সিঙ্ক অনুরোধ পাঠানো হয়েছে — ফোন অনলাইন থাকলে অডিও চলে আসবে ✓");
+  } catch (err) {
+    showToast(`রিমোট সিঙ্ক অনুরোধ ব্যর্থ: ${err.message}`);
+  } finally {
+    window.setTimeout(() => {
+      remoteSyncBusy = false;
+      if (remoteFolderSyncBtn) {
+        remoteFolderSyncBtn.disabled = false;
+        remoteFolderSyncBtn.textContent = "ফোন থেকে নতুন রেকর্ড আনুন";
+      }
+    }, 2200);
+  }
+}
+
+remoteFolderSyncBtn?.addEventListener("click", triggerRemotePhoneFolderSync);
+
+folderQuickChips?.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-folder-filter]");
+  if (!btn) return;
+  const target = btn.dataset.folderFilter || "";
+  activeFolderFilter = activeFolderFilter === target ? "" : target;
+  renderCloudRecordings();
+});
+
 function updateAuthUI(user) {
   currentUser = user || null;
   if (currentUser) {
@@ -982,6 +1137,7 @@ function updateAuthUI(user) {
     if (headerAccountBtn) headerAccountBtn.textContent = display.split(" ")[0];
 
     registerWebDeviceHeartbeat(currentUser);
+    subscribeUserConfig(currentUser);
     subscribeUserDevices(currentUser);
     subscribeUserRecordings(currentUser);
   } else {
@@ -993,9 +1149,14 @@ function updateAuthUI(user) {
       unsubscribeDevices();
       unsubscribeDevices = null;
     }
+    if (unsubscribeUserConfig) {
+      unsubscribeUserConfig();
+      unsubscribeUserConfig = null;
+    }
     cloudRecordings = [];
     cloudDevices = [];
     activeDeviceFilter = "";
+    activeFolderFilter = "";
     lastFilteredRecordings = [];
     lastVisibleRecIds = new Set();
     selectedRecordingIds.clear();
@@ -1274,6 +1435,7 @@ resetVaultFiltersBtn?.addEventListener("click", () => {
   searchTerm = "";
   activeFilter = "ALL";
   activeTagFilter = "";
+  activeFolderFilter = "";
   activeDeviceFilter = "";
   if (cloudSearchInput) cloudSearchInput.value = "";
   directionFilterGroup?.querySelectorAll("button[data-filter]").forEach((el) => {

@@ -225,6 +225,31 @@
             </div>
           </div>
 
+          <!-- Remote Phone Folder Access & Sync Card -->
+          <div class="card remote-folder-card" id="remoteFolderCard" role="region" aria-label="ফোনের রেকর্ডিং ফোল্ডার অ্যাক্সেস">
+            <div class="remote-folder-head">
+              <div>
+                <h3>ফোনের রেকর্ডিং ফোল্ডার (Music/Recordings অ্যাক্সেস)</h3>
+                <p class="feed-sub" id="remoteSyncStatusLine">
+                  ফোনে CallSync অ্যাপে Music/Recordings ফোল্ডার যুক্ত থাকলে এখান থেকেই নতুন কল, ইন্টারভিউ, মিটিং ও স্ট্যান্ডার্ড রেকর্ডিং এনে শুনতে পারবেন।
+                </p>
+              </div>
+              <div class="remote-folder-actions">
+                <span class="tag cyan" id="remoteFolderPathBadge">ফোল্ডার যাচাই হচ্ছে...</span>
+                <button class="btn btn-primary btn-compact" id="remoteFolderSyncBtn" type="button">
+                  ফোন থেকে নতুন রেকর্ড আনুন
+                </button>
+              </div>
+            </div>
+            <div class="folder-quick-chips" id="folderQuickChips" role="group" aria-label="রেকর্ডিং ফোল্ডার ফিল্টার">
+              <button class="tag-filter-chip active" type="button" data-folder-filter="">সব ফোল্ডার</button>
+              <button class="tag-filter-chip" type="button" data-folder-filter="Call Recordings">Call Recordings</button>
+              <button class="tag-filter-chip" type="button" data-folder-filter="Interview Recordings">Interview Recordings</button>
+              <button class="tag-filter-chip" type="button" data-folder-filter="Meeting Recordings">Meeting Recordings</button>
+              <button class="tag-filter-chip" type="button" data-folder-filter="Standard Recordings">Standard Recordings</button>
+            </div>
+          </div>
+
           <!-- Recharts Call Duration Analytics Dashboard -->
           <div class="card vault-analytics-card" id="vaultAnalyticsCard" role="region" aria-label="কল সময়ের অ্যানালিটিক্স চার্ট">
             <div class="analytics-header">

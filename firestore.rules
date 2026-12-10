@@ -36,6 +36,9 @@ service cloud.firestore {
              data.autoRecordCalls is bool &&
              data.autoUploadToWebsite is bool &&
              data.audioQuality in ['STANDARD', 'HIGH'] &&
+             (!('remoteSyncNonce' in data) || (data.remoteSyncNonce is int && data.remoteSyncNonce >= 0)) &&
+             (!('remoteSyncFolderLabel' in data) || (data.remoteSyncFolderLabel is string && data.remoteSyncFolderLabel.size() <= 160)) &&
+             (!('remoteSyncStatus' in data) || (data.remoteSyncStatus is string && data.remoteSyncStatus.size() <= 200)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -112,7 +115,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'webhookUrl', 'autoRecordCalls', 'autoUploadToWebsite', 'audioQuality', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'webhookUrl', 'webhookAuthToken', 'autoRecordCalls', 'autoUploadToWebsite', 'audioQuality', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'webhookUrl', 'webhookAuthToken', 'autoRecordCalls', 'autoUploadToWebsite', 'audioQuality', 'remoteSyncNonce', 'remoteSyncFolderLabel', 'remoteSyncStatus', 'createdAt', 'updatedAt']) &&
                        isValidUserConfig(incoming());
 
       allow update: if isOwner(userId) &&
@@ -120,7 +123,10 @@ service cloud.firestore {
                        isValidUserConfig(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'webhookUrl', 'webhookAuthToken', 'autoRecordCalls', 'autoUploadToWebsite', 'audioQuality', 'updatedAt']);
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'webhookUrl', 'webhookAuthToken', 'autoRecordCalls', 'autoUploadToWebsite', 'audioQuality', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['remoteSyncNonce', 'remoteSyncFolderLabel', 'remoteSyncStatus', 'updatedAt'])
+                       );
 
       allow delete: if isOwner(userId) && isValidId(userId);
 

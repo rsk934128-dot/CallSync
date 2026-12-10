@@ -23,6 +23,7 @@ import com.example.model.WebhookLog
 import com.example.recording.AudioPlaybackManager
 import com.example.recording.CallMonitorService
 import com.example.recording.CallRecorderService
+import com.example.recording.DeviceCallFolderImporter
 import com.example.recording.DeviceIdentityManager
 import com.example.recording.HiddenVaultStorage
 import com.example.recording.LiveRecorderState
@@ -51,6 +52,19 @@ sealed interface UiState<out T> {
   data object Loading : UiState<Nothing>
   data class Success<T>(val data: T) : UiState<T>
   data class Error(val message: String) : UiState<Nothing>
+}
+
+data class DeviceFolderUiState(
+  val folderUri: String = "",
+  val folderLabel: String = "",
+  val autoImport: Boolean = true,
+  val hideFolderNomedia: Boolean = true,
+  val moveAndHideOriginal: Boolean = false,
+  val preferSystemRecorderOverMic: Boolean = false,
+  val isScanning: Boolean = false,
+) {
+  val isConnected: Boolean
+    get() = folderUri.isNotBlank()
 }
 
 class CallSyncViewModel(
@@ -90,6 +104,19 @@ class CallSyncViewModel(
   private val _updateCheckState = MutableStateFlow<GitHubUpdateUiState>(GitHubUpdateUiState.Idle)
   val updateCheckState: StateFlow<GitHubUpdateUiState> = _updateCheckState.asStateFlow()
 
+  private val _deviceFolderState =
+    MutableStateFlow(
+      DeviceFolderUiState(
+        folderUri = prefsStore.deviceCallFolderUri,
+        folderLabel = prefsStore.deviceCallFolderLabel,
+        autoImport = prefsStore.autoImportDeviceCallFolder,
+        hideFolderNomedia = prefsStore.hideDeviceCallFolderNomedia,
+        moveAndHideOriginal = prefsStore.moveAndHideImportedFiles,
+        preferSystemRecorderOverMic = prefsStore.preferDeviceRecorderOverMic,
+      )
+    )
+  val deviceFolderState: StateFlow<DeviceFolderUiState> = _deviceFolderState.asStateFlow()
+
   private val cloudSyncMutex = Mutex()
   private val autoSyncedAttemptIds = HashSet<String>()
 
@@ -103,6 +130,12 @@ class CallSyncViewModel(
           prefsStore.webhookUrl = cfg.webhookUrl
           prefsStore.webhookAuthToken = cfg.webhookAuthToken
           prefsStore.audioQuality = AudioQuality.safeValueOf(cfg.audioQuality)
+          if (cfg.remoteSyncNonce > 0L) {
+            DeviceCallFolderImporter.handleRemoteSyncRequestIfNeeded(
+              appContext,
+              cfg.remoteSyncNonce,
+            )
+          }
         }
       }
       .map<UserConfig?, UiState<UserConfig?>> { UiState.Success(it) }
@@ -193,6 +226,9 @@ class CallSyncViewModel(
     viewModelScope.launch {
       repository.ensureDefaultConfig(currentUserId, userEmail, userDisplayName)
       registerCurrentDeviceHeartbeat()
+      if (prefsStore.deviceCallFolderUri.isNotBlank()) {
+        DeviceCallFolderImporter.publishConnectedFolderState(appContext)
+      }
     }
   }
 
@@ -239,6 +275,7 @@ class CallSyncViewModel(
             userId = currentUserId,
             recordingId = rec.id,
             file = localFile,
+            mimeType = rec.audioMimeType.ifBlank { "audio/mp4" },
           )
         }
       }
@@ -347,6 +384,7 @@ class CallSyncViewModel(
             userId = currentUserId,
             recordingId = recording.id,
             file = localFile,
+            mimeType = recording.audioMimeType.ifBlank { "audio/mp4" },
           )
         if (!WebsiteWebhookUploader.isValidHttpUrl(targetUrl)) {
           _uploadingIds.update { it - recording.id }
@@ -708,6 +746,128 @@ class CallSyncViewModel(
     } catch (_: Exception) {
       _actionMessage.value = "ব্রাউজার চালু করা যায়নি — লিংক: $cleanUrl"
     }
+  }
+
+  fun onDeviceCallFolderSelected(treeUri: Uri) {
+    viewModelScope.launch {
+      _deviceFolderState.update { it.copy(isScanning = true) }
+      val label =
+        withContext(Dispatchers.IO) {
+          DeviceCallFolderImporter.persistTreePermissionAndSave(appContext, treeUri)
+        }
+      _deviceFolderState.update {
+        it.copy(
+          folderUri = treeUri.toString(),
+          folderLabel = label,
+          autoImport = true,
+        )
+      }
+      DeviceCallFolderImporter.publishConnectedFolderState(
+        appContext,
+        statusText = "ফোল্ডার যুক্ত হয়েছে ($label) — স্ক্যান চলছে...",
+      )
+      val outcome =
+        DeviceCallFolderImporter.importNewRecordings(
+          context = appContext,
+          maxFiles = 50,
+          onlyModifiedWithinMs = null,
+        )
+      DeviceCallFolderImporter.publishConnectedFolderState(
+        appContext,
+        statusText = outcome.summaryMessage,
+      )
+      _deviceFolderState.update { it.copy(isScanning = false) }
+      _actionMessage.value =
+        if (outcome.importedCount > 0) outcome.summaryMessage
+        else "ফোল্ডার যুক্ত হয়েছে ($label) ✓"
+    }
+  }
+
+  fun syncDeviceCallFolderNow() {
+    if (_deviceFolderState.value.isScanning || _deviceFolderState.value.folderUri.isBlank()) return
+    viewModelScope.launch {
+      _deviceFolderState.update { it.copy(isScanning = true) }
+      val outcome =
+        DeviceCallFolderImporter.importNewRecordings(
+          context = appContext,
+          maxFiles = 50,
+          onlyModifiedWithinMs = null,
+        )
+      DeviceCallFolderImporter.publishConnectedFolderState(
+        appContext,
+        statusText = outcome.summaryMessage,
+      )
+      _deviceFolderState.update { it.copy(isScanning = false) }
+      _actionMessage.value = outcome.summaryMessage
+    }
+  }
+
+  fun toggleAutoImportDeviceFolder(enabled: Boolean) {
+    prefsStore.autoImportDeviceCallFolder = enabled
+    _deviceFolderState.update { it.copy(autoImport = enabled) }
+  }
+
+  fun toggleHideDeviceCallFolderNomedia(enabled: Boolean) {
+    prefsStore.hideDeviceCallFolderNomedia = enabled
+    _deviceFolderState.update { it.copy(hideFolderNomedia = enabled) }
+    val rawUri = prefsStore.deviceCallFolderUri
+    if (rawUri.isNotBlank()) {
+      viewModelScope.launch(Dispatchers.IO) {
+        val ok =
+          try {
+            val uri = Uri.parse(rawUri)
+            if (enabled) DeviceCallFolderImporter.ensureNoMediaInSafFolder(appContext, uri)
+            else DeviceCallFolderImporter.removeNoMediaFromSafFolder(appContext, uri)
+          } catch (_: Exception) {
+            false
+          }
+        _actionMessage.value =
+          when {
+            enabled && ok -> "সোর্স ফোল্ডারটি মিডিয়া প্লেয়ার থেকে লুকানো হয়েছে (.nomedia ✓)"
+            enabled -> "ফোল্ডারের ভেতর .nomedia তৈরি করা যায়নি — পরিবর্তে 'পাবলিক ফাইল মুছুন' চালু রাখতে পারেন"
+            else -> "সোর্স ফোল্ডার হাইড বন্ধ করা হয়েছে"
+          }
+      }
+    }
+  }
+
+  fun toggleMoveAndHideImportedFiles(enabled: Boolean) {
+    prefsStore.moveAndHideImportedFiles = enabled
+    _deviceFolderState.update { it.copy(moveAndHideOriginal = enabled) }
+    _actionMessage.value =
+      if (enabled) "ইম্পোর্টের পর মূল পাবলিক ফাইল নিরাপদে সরিয়ে ফেলা হবে ✓"
+      else "মূল ফাইল অপরিবর্তিত থাকবে"
+  }
+
+  fun togglePreferDeviceRecorderOverMic(enabled: Boolean) {
+    prefsStore.preferDeviceRecorderOverMic = enabled
+    _deviceFolderState.update { it.copy(preferSystemRecorderOverMic = enabled) }
+    _actionMessage.value =
+      if (enabled) "কল এলে শুধু ফোনের নিজস্ব কল রেকর্ডার থেকে অডিও নেওয়া হবে ✓"
+      else "CallSync মাইক রেকর্ডারও সক্রিয় থাকবে"
+  }
+
+  fun disconnectDeviceCallFolder() {
+    prefsStore.deviceCallFolderUri = ""
+    prefsStore.deviceCallFolderLabel = ""
+    prefsStore.preferDeviceRecorderOverMic = false
+    _deviceFolderState.value =
+      DeviceFolderUiState(
+        folderUri = "",
+        folderLabel = "",
+        autoImport = prefsStore.autoImportDeviceCallFolder,
+        hideFolderNomedia = prefsStore.hideDeviceCallFolderNomedia,
+        moveAndHideOriginal = prefsStore.moveAndHideImportedFiles,
+        preferSystemRecorderOverMic = false,
+      )
+    viewModelScope.launch {
+      repository.updateRemoteSyncState(
+        userId = currentUserId,
+        folderLabel = "",
+        status = "ফোল্ডার সংযোগ বিচ্ছিন্ন করা হয়েছে",
+      )
+    }
+    _actionMessage.value = "ডিভাইস কল ফোল্ডার সংযোগ বিচ্ছিন্ন করা হয়েছে"
   }
 
   fun clearMessage() {

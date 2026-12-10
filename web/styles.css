@@ -1976,3 +1976,56 @@ mark.search-hl {
     display: none;
   }
 }
+
+.remote-folder-card {
+  margin-bottom: 18px;
+  border-color: rgba(16, 185, 129, 0.32);
+  background: linear-gradient(155deg, rgba(16, 185, 129, 0.08), rgba(14, 28, 43, 0.94) 55%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.remote-folder-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.remote-folder-head h3 {
+  margin: 0 0 4px;
+  font-size: 1.06rem;
+}
+
+.remote-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.folder-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .folder-quick-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .folder-quick-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .remote-folder-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+

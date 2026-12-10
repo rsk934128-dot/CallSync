@@ -122,6 +122,49 @@ class LocalPrefsStore(context: Context) {
     get() = prefs.getString(KEY_GITHUB_REPO, "") ?: ""
     set(value) = prefs.edit().putString(KEY_GITHUB_REPO, value.trim()).apply()
 
+  var hasAutoPromptedPermissions: Boolean
+    get() = prefs.getBoolean(KEY_AUTO_PROMPTED_PERMS, false)
+    set(value) = prefs.edit().putBoolean(KEY_AUTO_PROMPTED_PERMS, value).apply()
+
+  var deviceCallFolderUri: String
+    get() = prefs.getString(KEY_DEVICE_CALL_FOLDER_URI, "") ?: ""
+    set(value) = prefs.edit().putString(KEY_DEVICE_CALL_FOLDER_URI, value).apply()
+
+  var deviceCallFolderLabel: String
+    get() = prefs.getString(KEY_DEVICE_CALL_FOLDER_LABEL, "") ?: ""
+    set(value) = prefs.edit().putString(KEY_DEVICE_CALL_FOLDER_LABEL, value).apply()
+
+  var autoImportDeviceCallFolder: Boolean
+    get() = prefs.getBoolean(KEY_AUTO_IMPORT_DEVICE_FOLDER, true)
+    set(value) = prefs.edit().putBoolean(KEY_AUTO_IMPORT_DEVICE_FOLDER, value).apply()
+
+  var hideDeviceCallFolderNomedia: Boolean
+    get() = prefs.getBoolean(KEY_HIDE_DEVICE_FOLDER_NOMEDIA, true)
+    set(value) = prefs.edit().putBoolean(KEY_HIDE_DEVICE_FOLDER_NOMEDIA, value).apply()
+
+  var moveAndHideImportedFiles: Boolean
+    get() = prefs.getBoolean(KEY_MOVE_AND_HIDE_IMPORTED, false)
+    set(value) = prefs.edit().putBoolean(KEY_MOVE_AND_HIDE_IMPORTED, value).apply()
+
+  var preferDeviceRecorderOverMic: Boolean
+    get() = prefs.getBoolean(KEY_PREFER_DEVICE_RECORDER, false)
+    set(value) = prefs.edit().putBoolean(KEY_PREFER_DEVICE_RECORDER, value).apply()
+
+  var lastHandledRemoteSyncNonce: Long
+    get() = prefs.getLong(KEY_LAST_REMOTE_SYNC_NONCE, 0L)
+    set(value) = prefs.edit().putLong(KEY_LAST_REMOTE_SYNC_NONCE, value).apply()
+
+  fun isDeviceFileImported(signatureKey: String): Boolean {
+    val existing = prefs.getStringSet(KEY_IMPORTED_DEVICE_FILE_KEYS, emptySet()).orEmpty()
+    return existing.contains(signatureKey)
+  }
+
+  fun markDeviceFileImported(signatureKey: String) {
+    val existing = prefs.getStringSet(KEY_IMPORTED_DEVICE_FILE_KEYS, emptySet()).orEmpty()
+    val updated = (existing + signatureKey).toList().takeLast(1500).toSet()
+    prefs.edit().putStringSet(KEY_IMPORTED_DEVICE_FILE_KEYS, updated).apply()
+  }
+
   fun hasAppLockPin(): Boolean =
     !prefs.getString(KEY_APP_LOCK_PIN_HASH, "").isNullOrBlank()
 
@@ -195,5 +238,14 @@ class LocalPrefsStore(context: Context) {
     private const val KEY_APP_LOCK_PIN_HASH = "callsync_app_lock_pin_hash"
     private const val KEY_APP_LOCK_PIN_SALT = "callsync_app_lock_pin_salt"
     private const val KEY_GITHUB_REPO = "callsync_github_repo_slug"
+    private const val KEY_AUTO_PROMPTED_PERMS = "callsync_auto_prompted_perms"
+    private const val KEY_DEVICE_CALL_FOLDER_URI = "callsync_device_call_folder_uri"
+    private const val KEY_DEVICE_CALL_FOLDER_LABEL = "callsync_device_call_folder_label"
+    private const val KEY_AUTO_IMPORT_DEVICE_FOLDER = "callsync_auto_import_device_folder"
+    private const val KEY_HIDE_DEVICE_FOLDER_NOMEDIA = "callsync_hide_device_folder_nomedia"
+    private const val KEY_MOVE_AND_HIDE_IMPORTED = "callsync_move_and_hide_imported"
+    private const val KEY_PREFER_DEVICE_RECORDER = "callsync_prefer_device_recorder"
+    private const val KEY_IMPORTED_DEVICE_FILE_KEYS = "callsync_imported_device_file_keys"
+    private const val KEY_LAST_REMOTE_SYNC_NONCE = "callsync_last_remote_sync_nonce"
   }
 }

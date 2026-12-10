@@ -165,6 +165,53 @@ class CallSyncRepository(
     }
   }
 
+  suspend fun updateRemoteSyncState(
+    userId: String,
+    folderLabel: String? = null,
+    status: String? = null,
+  ): Result<Unit> {
+    val docPath = "users/$userId"
+    return try {
+      val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+      if (uid != userId) return Result.failure(IllegalStateException("Cross-user write blocked"))
+      val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+      if (folderLabel != null) {
+        updates["remoteSyncFolderLabel"] = folderLabel.trim().take(160)
+      }
+      if (status != null) {
+        updates["remoteSyncStatus"] = status.trim().take(200)
+      }
+      val docRef = db.collection("users").document(userId)
+      val snap = docRef.get().await()
+      if (!snap.exists()) {
+        val payload =
+          mutableMapOf<String, Any>(
+            "userId" to uid,
+            "email" to (auth.currentUser?.email ?: "").take(150),
+            "displayName" to (auth.currentUser?.displayName ?: "").take(100),
+            "webhookUrl" to "https://callsync-ten.vercel.app/api/call-recordings",
+            "webhookAuthToken" to "",
+            "autoRecordCalls" to true,
+            "autoUploadToWebsite" to true,
+            "audioQuality" to AudioQuality.HIGH.name,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        if (folderLabel != null) payload["remoteSyncFolderLabel"] = folderLabel.trim().take(160)
+        if (status != null) payload["remoteSyncStatus"] = status.trim().take(200)
+        docRef.set(payload).await()
+      } else {
+        docRef.update(updates).await()
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
   fun observeRecordings(userId: String): Flow<List<CallRecording>> = flow {
     val uid = requireUserId()
     check(uid == userId) { "Signed-in user mismatch" }

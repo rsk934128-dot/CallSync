@@ -90,6 +90,10 @@ import com.example.data.LocalPrefsStore
 import com.example.data.WebsiteWebhookUploader
 import com.example.recording.CallMonitorService
 import com.example.recording.CallSyncCallAccessibilityService
+import com.example.recording.DeviceCallFolderImporter
+import com.example.recording.OemPermissionHelper
+import com.example.shizuku.ShizukuManager
+import com.example.shizuku.ShizukuUiState
 import com.example.ui.auth.signOutUser
 import com.example.ui.screens.RecorderDialerScreen
 import com.example.ui.screens.RecordingsLibraryScreen
@@ -182,6 +186,7 @@ fun AuthenticatedCallSyncShell(
   val lastTestResult by vm.lastTestResult.collectAsStateWithLifecycle()
   val githubRepoSlug by vm.githubRepoSlug.collectAsStateWithLifecycle()
   val updateCheckState by vm.updateCheckState.collectAsStateWithLifecycle()
+  val deviceFolderState by vm.deviceFolderState.collectAsStateWithLifecycle()
 
   val requiredPermissions =
     remember {
@@ -225,12 +230,30 @@ fun AuthenticatedCallSyncShell(
       }
     }
 
+  val shizukuState by ShizukuManager.state.collectAsStateWithLifecycle()
+
+  LaunchedEffect(Unit) {
+    ShizukuManager.init(context)
+    if (!permissionsGranted && !prefsStore.hasAutoPromptedPermissions) {
+      prefsStore.hasAutoPromptedPermissions = true
+      AppLockController.suppressNextBackgroundLock()
+      permissionLauncher.launch(requiredPermissions)
+    }
+  }
+
   val snackbarHostState = remember { SnackbarHostState() }
-  LaunchedEffect(actionMessage, liveState.statusMessage, playbackState.error) {
-    val msg = actionMessage ?: liveState.statusMessage ?: playbackState.error
+  LaunchedEffect(
+    actionMessage,
+    liveState.statusMessage,
+    playbackState.error,
+    shizukuState.statusMessage,
+  ) {
+    val msg =
+      actionMessage ?: liveState.statusMessage ?: playbackState.error ?: shizukuState.statusMessage
     if (msg != null) {
       snackbarHostState.showSnackbar(msg)
       vm.clearMessage()
+      ShizukuManager.clearMessage()
     }
   }
 
@@ -292,20 +315,34 @@ fun AuthenticatedCallSyncShell(
       hasAccessibilityService = CallSyncCallAccessibilityService.isEnabled(context)
     }
 
+  val deviceCallFolderPickerLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocumentTree()
+    ) { selectedTreeUri ->
+      if (selectedTreeUri != null) {
+        vm.onDeviceCallFolderSelected(selectedTreeUri)
+      }
+    }
+
+  val refreshAllPermissionStates: () -> Unit = {
+    hasAccessibilityService = CallSyncCallAccessibilityService.isEnabled(context)
+    isIgnoringBatteryOpt = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      hasCallScreeningRole = roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+    }
+    callMonitorReady = hasCoreCallPermissions()
+    permissionsGranted =
+      requiredPermissions.all {
+        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+      }
+    ShizukuManager.refreshState(context)
+  }
+
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
-        hasAccessibilityService = CallSyncCallAccessibilityService.isEnabled(context)
-        isIgnoringBatteryOpt = powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          hasCallScreeningRole = roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
-        }
-        callMonitorReady = hasCoreCallPermissions()
-        permissionsGranted =
-          requiredPermissions.all {
-            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-          }
+        refreshAllPermissionStates()
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -488,6 +525,7 @@ fun AuthenticatedCallSyncShell(
                 hasCallScreeningRole = hasCallScreeningRole,
                 isIgnoringBatteryOpt = isIgnoringBatteryOpt,
                 hasAccessibilityService = hasAccessibilityService,
+                shizukuState = shizukuState,
                 autoSpeakerDuringCall = autoSpeakerDuringCall,
                 onRequestPermissions = {
                   AppLockController.suppressNextBackgroundLock()
@@ -503,16 +541,59 @@ fun AuthenticatedCallSyncShell(
                 },
                 onOpenBatterySettings = {
                   AppLockController.suppressNextBackgroundLock()
-                  batterySettingsLauncher.launch(
-                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                  )
+                  OemPermissionHelper.launchBatterySettings(context, batterySettingsLauncher)
                 },
                 onOpenAccessibilitySettings = {
                   AppLockController.suppressNextBackgroundLock()
-                  accessibilitySettingsLauncher.launch(
-                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                  OemPermissionHelper.launchAccessibilitySettings(
+                    context,
+                    accessibilitySettingsLauncher,
                   )
                 },
+                onOpenAppInfoForRestrictedSettings = {
+                  AppLockController.suppressNextBackgroundLock()
+                  OemPermissionHelper.launchAppDetailsSettings(
+                    context,
+                    accessibilitySettingsLauncher,
+                  )
+                },
+                onOpenAutoLaunchSettings = {
+                  AppLockController.suppressNextBackgroundLock()
+                  OemPermissionHelper.launchAutoLaunchOrBackgroundSettings(
+                    context,
+                    accessibilitySettingsLauncher,
+                  )
+                },
+                onOpenShizukuApp = {
+                  AppLockController.suppressNextBackgroundLock()
+                  ShizukuManager.openShizukuAppOrDownload(context)
+                },
+                onRequestShizukuPermission = {
+                  AppLockController.suppressNextBackgroundLock()
+                  ShizukuManager.requestPermission(context)
+                },
+                onProvisionViaShizuku = {
+                  scope.launch {
+                    val outcome = ShizukuManager.provisionAllPermissionsViaShizuku(context)
+                    refreshAllPermissionStates()
+                    val msg =
+                      outcome.getOrElse { err ->
+                        "Shizuku অটো-সেটআপ ব্যর্থ: ${err.message.orEmpty()}"
+                      }
+                    snackbarHostState.showSnackbar(msg)
+                  }
+                },
+                deviceFolderState = deviceFolderState,
+                onPickDeviceCallFolder = {
+                  AppLockController.suppressNextBackgroundLock()
+                  deviceCallFolderPickerLauncher.launch(DeviceCallFolderImporter.suggestedInitialUri())
+                },
+                onSyncDeviceCallFolderNow = { vm.syncDeviceCallFolderNow() },
+                onToggleAutoImportDeviceFolder = { vm.toggleAutoImportDeviceFolder(it) },
+                onToggleHideDeviceFolderNomedia = { vm.toggleHideDeviceCallFolderNomedia(it) },
+                onToggleMoveAndHideDeviceFiles = { vm.toggleMoveAndHideImportedFiles(it) },
+                onTogglePreferDeviceRecorder = { vm.togglePreferDeviceRecorderOverMic(it) },
+                onDisconnectDeviceCallFolder = { vm.disconnectDeviceCallFolder() },
                 onToggleAutoRecord = { vm.toggleAutoRecordQuick(it) },
                 onToggleAutoSpeaker = { vm.toggleAutoSpeakerDuringCall(it) },
                 onRenameDevice = { id, newName -> vm.renameDevice(id, newName) },

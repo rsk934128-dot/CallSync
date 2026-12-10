@@ -22,6 +22,10 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.LocalPrefsStore
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 
 /**
  * Persistent lightweight call-monitor foreground service so TelephonyCallback / PhoneStateListener
@@ -34,6 +38,8 @@ class CallMonitorService : Service() {
   @Suppress("DEPRECATION")
   private var legacyListener: PhoneStateListener? = null
   private var isListening = false
+  private var remoteSyncListener: ListenerRegistration? = null
+  private var remoteSyncUid: String? = null
 
   override fun onCreate() {
     super.onCreate()
@@ -85,6 +91,7 @@ class CallMonitorService : Service() {
     }
 
     registerPhoneListener()
+    ensureRemoteSyncListener()
     RecorderStateHolder.setMonitorActive(true)
     return START_STICKY
   }
@@ -190,8 +197,37 @@ class CallMonitorService : Service() {
       .build()
   }
 
+  private fun ensureRemoteSyncListener() {
+    val uid =
+      try {
+        Firebase.auth.currentUser?.uid
+      } catch (_: Exception) {
+        null
+      } ?: return
+    if (remoteSyncListener != null && remoteSyncUid == uid) return
+    remoteSyncListener?.remove()
+    remoteSyncUid = uid
+    try {
+      val dbId = getString(R.string.firestore_database_id)
+      val db = FirebaseFirestore.getInstance(dbId)
+      remoteSyncListener =
+        db.collection("users").document(uid).addSnapshotListener { snap, err ->
+          if (err != null || snap == null || !snap.exists()) return@addSnapshotListener
+          val nonce = snap.getLong("remoteSyncNonce") ?: 0L
+          if (nonce > 0L) {
+            DeviceCallFolderImporter.handleRemoteSyncRequestIfNeeded(applicationContext, nonce)
+          }
+        }
+    } catch (e: Exception) {
+      Log.w(TAG, "Unable to register remote sync listener: ${e.message}")
+    }
+  }
+
   override fun onDestroy() {
     unregisterPhoneListener()
+    remoteSyncListener?.remove()
+    remoteSyncListener = null
+    remoteSyncUid = null
     RecorderStateHolder.setMonitorActive(false)
     super.onDestroy()
   }

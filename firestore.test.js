@@ -137,6 +137,30 @@ test("UserConfig create, update, and cross-user isolation", async () => {
     })
   );
 
+  // Remote folder sync request & phone feedback status update
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      remoteSyncNonce: 1765400000000,
+      remoteSyncStatus: "REQUESTED",
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      remoteSyncFolderLabel: "Music/Recordings",
+      remoteSyncStatus: "সম্পন্ন: ৪টি রেকর্ডিং সিঙ্ক হয়েছে",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Reject negative remoteSyncNonce
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      remoteSyncNonce: -5,
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+
   // Reject immutable createdAt modification
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({

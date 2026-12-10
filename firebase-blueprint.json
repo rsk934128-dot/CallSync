@@ -13,6 +13,9 @@
         "autoRecordCalls": { "type": "boolean", "description": "Whether incoming/outgoing calls are recorded automatically." },
         "autoUploadToWebsite": { "type": "boolean", "description": "Whether completed recordings are automatically sent to the website." },
         "audioQuality": { "type": "string", "enum": ["STANDARD", "HIGH"], "description": "Audio encoding bitrate preset." },
+        "remoteSyncNonce": { "type": "integer", "description": "Monotonic nonce/timestamp requested by web portal to trigger phone folder sync." },
+        "remoteSyncFolderLabel": { "type": "string", "description": "Connected phone folder path label synced to web portal." },
+        "remoteSyncStatus": { "type": "string", "description": "Latest status message for remote phone-to-web folder sync." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp when config was created (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when config was updated (FieldValue.serverTimestamp())." }
       },

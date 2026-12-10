@@ -61,6 +61,9 @@ data class UserConfig(
   val autoRecordCalls: Boolean = true,
   val autoUploadToWebsite: Boolean = true,
   val audioQuality: String = AudioQuality.HIGH.name,
+  val remoteSyncNonce: Long = 0L,
+  val remoteSyncFolderLabel: String = "",
+  val remoteSyncStatus: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )

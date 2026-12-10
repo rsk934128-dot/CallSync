@@ -48,6 +48,26 @@ object HiddenVaultStorage {
     return hiddenFile to displayFileName
   }
 
+  fun createHiddenImportedFile(
+    context: Context,
+    originalExtension: String,
+    timestampMs: Long,
+  ): Pair<File, String> {
+    val dir = getHiddenVaultDir(context)
+    val safeExt =
+      originalExtension
+        .lowercase(Locale.US)
+        .replace(Regex("[^a-z0-9]"), "")
+        .ifBlank { "m4a" }
+    val stamp =
+      SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+        .format(Date(if (timestampMs > 0L) timestampMs else System.currentTimeMillis()))
+    val uniqueSuffix = (System.nanoTime() and 0xFFFF).toString(16)
+    val hiddenFile = File(dir, ".cs_imp_${stamp}_$uniqueSuffix.vault")
+    val displayFileName = "sys_call_${stamp}_$uniqueSuffix.$safeExt"
+    return hiddenFile to displayFileName
+  }
+
   fun createCloudCacheVaultFile(context: Context, recordingId: String, fileName: String): File {
     val dir = getHiddenVaultDir(context)
     val safeId = recordingId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank {

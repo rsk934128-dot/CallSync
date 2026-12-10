@@ -56,9 +56,12 @@ class CallRecordingEngine(
 ) {
   private val context = rawContext.applicationContext
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private val prefsStore = LocalPrefsStore(context)
-  private val repository = CallSyncRepository(context)
-  private val webhookUploader = WebsiteWebhookUploader()
+  private val prefsStore by lazy { LocalPrefsStore(context) }
+  private val repository by lazy {
+    AppCheckInitializer.configureAppCheck(context)
+    CallSyncRepository(context)
+  }
+  private val webhookUploader by lazy { WebsiteWebhookUploader() }
   private val callbackExecutor = Executors.newSingleThreadExecutor()
 
   private var prepJob: Job? = null
@@ -81,10 +84,6 @@ class CallRecordingEngine(
   @Volatile private var anySourceSilencedByOs: Boolean = false
   @Volatile private var speakerEnabledByRecorder: Boolean = false
   @Volatile private var previousSpeakerState: Boolean = false
-
-  init {
-    AppCheckInitializer.configureAppCheck(context)
-  }
 
   val isActiveOrPending: Boolean
     get() = sessionActive

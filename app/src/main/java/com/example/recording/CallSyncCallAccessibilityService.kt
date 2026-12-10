@@ -29,11 +29,17 @@ class CallSyncCallAccessibilityService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     activeInstance = this
-    ensureNotificationChannel()
-    recordingEngine =
-      CallRecordingEngine(this) {
-        dismissRecordingNotification()
-      }
+    try {
+      ensureNotificationChannel()
+    } catch (_: Exception) {}
+  }
+
+  private fun getOrCreateEngine(): CallRecordingEngine {
+    val existing = recordingEngine
+    if (existing != null) return existing
+    return CallRecordingEngine(this) {
+      dismissRecordingNotification()
+    }.also { recordingEngine = it }
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -49,7 +55,9 @@ class CallSyncCallAccessibilityService : AccessibilityService() {
       activeInstance = null
     }
     dismissRecordingNotification()
-    recordingEngine?.destroy()
+    try {
+      recordingEngine?.destroy()
+    } catch (_: Exception) {}
     recordingEngine = null
     super.onDestroy()
   }
@@ -59,7 +67,7 @@ class CallSyncCallAccessibilityService : AccessibilityService() {
     contactName: String,
     direction: CallDirection,
   ): Boolean {
-    val engine = recordingEngine ?: return false
+    val engine = getOrCreateEngine()
     if (engine.isActiveOrPending) return true
     postActiveRecordingNotification(phoneNumber)
     engine.startSession(phoneNumber, contactName, direction)
