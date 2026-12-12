@@ -34,6 +34,7 @@ import com.example.data.CallSyncRepository
 import com.example.data.LocalPrefsStore
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +64,11 @@ class CallMonitorService : Service() {
 
   private var remoteSyncListener: ListenerRegistration? = null
   private var deviceSyncListener: ListenerRegistration? = null
+  private var recordingsAlertListener: ListenerRegistration? = null
+  private var syncBatchesAlertListener: ListenerRegistration? = null
+  private var isInitialRecordingsSnapshot = true
+  private var isInitialBatchesSnapshot = true
+  private val knownServerRecordingIds = HashSet<String>()
   private var remoteSyncUid: String? = null
   private var heartbeatJob: Job? = null
 
@@ -106,8 +112,12 @@ class CallMonitorService : Service() {
     val shouldMonitorCalls = prefs.autoRecordCalls && hasPhone && hasAudio
     val shouldWatchFolder = prefs.deviceCallFolderUri.isNotBlank() && prefs.autoImportDeviceCallFolder
     val hasPendingOffline = PendingCloudUploadManager.hasPendingItems(this)
+    val shouldListenSyncAlerts =
+      prefs.notifyOnWebsiteSync &&
+        SyncNotificationHelper.hasNotificationPermission(this) &&
+        Firebase.auth.currentUser != null
 
-    if (!shouldMonitorCalls && !shouldWatchFolder && !hasPendingOffline) {
+    if (!shouldMonitorCalls && !shouldWatchFolder && !hasPendingOffline && !shouldListenSyncAlerts) {
       RecorderStateHolder.setMonitorActive(false)
       stopSelf()
       return START_NOT_STICKY
@@ -524,10 +534,22 @@ class CallMonitorService : Service() {
       } catch (_: Exception) {
         null
       } ?: return
-    if (remoteSyncListener != null && deviceSyncListener != null && remoteSyncUid == uid) return
+    if (remoteSyncListener != null &&
+      deviceSyncListener != null &&
+      recordingsAlertListener != null &&
+      syncBatchesAlertListener != null &&
+      remoteSyncUid == uid
+    ) {
+      return
+    }
     remoteSyncListener?.remove()
     deviceSyncListener?.remove()
+    recordingsAlertListener?.remove()
+    syncBatchesAlertListener?.remove()
     remoteSyncUid = uid
+    isInitialRecordingsSnapshot = true
+    isInitialBatchesSnapshot = true
+    knownServerRecordingIds.clear()
     try {
       val dbId = getString(R.string.firestore_database_id)
       val db = FirebaseFirestore.getInstance(dbId)
@@ -575,6 +597,129 @@ class CallMonitorService : Service() {
               }
             }
       }
+
+      syncBatchesAlertListener =
+        db.collection("users")
+          .document(uid)
+          .collection("sync_batches")
+          .addSnapshotListener { snap, err ->
+            if (err != null || snap == null) return@addSnapshotListener
+            val prefs = LocalPrefsStore(applicationContext)
+            if (isInitialBatchesSnapshot) {
+              isInitialBatchesSnapshot = false
+              snap.documents.forEach { doc ->
+                prefs.markRecordingIdNotified("batch_${doc.id}")
+              }
+              return@addSnapshotListener
+            }
+            if (!prefs.notifyOnWebsiteSync) return@addSnapshotListener
+
+            for (change in snap.documentChanges) {
+              if (change.type != DocumentChange.Type.ADDED) continue
+              val doc = change.document
+              if (doc.metadata.hasPendingWrites()) continue
+
+              val batchId = doc.getString("batchId")?.trim().orEmpty().ifBlank { doc.id }
+              val batchDedupKey = "batch_$batchId"
+              val sourceDeviceId = doc.getString("sourceDeviceId").orEmpty()
+              val isTest = doc.getBoolean("isTest") == true
+
+              @Suppress("UNCHECKED_CAST")
+              val recordingIds =
+                (doc.get("recordingIds") as? List<*>)
+                  ?.mapNotNull { it?.toString()?.trim()?.takeIf { id -> id.isNotEmpty() } }
+                  .orEmpty()
+
+              // Pre-mark every recording in this batch before individual listener fires
+              recordingIds.forEach { recId ->
+                knownServerRecordingIds.add(recId)
+                prefs.markRecordingIdNotified(recId)
+              }
+
+              if (prefs.hasNotifiedRecordingId(batchDedupKey)) continue
+              if (sourceDeviceId.isNotBlank() && sourceDeviceId == myDeviceId) {
+                prefs.markRecordingIdNotified(batchDedupKey)
+                continue
+              }
+
+              val latestCaller = doc.getString("latestCallerLabel").orEmpty().ifBlank { "কল রেকর্ডিং" }
+              val viaWebhook = doc.getBoolean("viaWebhook") == true
+              val totalDur = doc.getLong("totalDurationSeconds") ?: 0L
+              val devName = doc.getString("sourceDeviceName").orEmpty()
+              val targetCount = (doc.getLong("targetDeviceCount") ?: 0L).toInt()
+              val recCount = (doc.getLong("recordingCount") ?: recordingIds.size.toLong()).toInt()
+
+              if (isTest) {
+                prefs.markRecordingIdNotified(batchDedupKey)
+                SyncNotificationHelper.sendTestBatchSyncNotification(
+                  context = applicationContext,
+                  connectedDeviceCount = targetCount,
+                )
+              } else {
+                val displayIds =
+                  if (recordingIds.size >= recCount) recordingIds
+                  else recordingIds + List((recCount - recordingIds.size).coerceAtLeast(0)) { "" }
+                SyncNotificationHelper.notifyBatchUploadedToWebsite(
+                  context = applicationContext,
+                  recordingIds = displayIds,
+                  latestCallerLabel = latestCaller,
+                  viaWebhook = viaWebhook,
+                  batchId = batchId,
+                  totalDurationSeconds = totalDur,
+                  sourceDeviceName = devName,
+                  targetDeviceCount = targetCount,
+                )
+              }
+            }
+          }
+
+      recordingsAlertListener =
+        db.collection("users")
+          .document(uid)
+          .collection("recordings")
+          .addSnapshotListener { snap, err ->
+            if (err != null || snap == null) return@addSnapshotListener
+            if (isInitialRecordingsSnapshot) {
+              isInitialRecordingsSnapshot = false
+              snap.documents.forEach { knownServerRecordingIds.add(it.id) }
+              return@addSnapshotListener
+            }
+            val prefs = LocalPrefsStore(applicationContext)
+            if (!prefs.notifyOnWebsiteSync) return@addSnapshotListener
+
+            for (change in snap.documentChanges) {
+              val doc = change.document
+              val recId = doc.id
+              val uploadStatus = doc.getString("uploadStatus").orEmpty()
+              val chunkCount = doc.getLong("audioChunkCount") ?: 0L
+              val audioUrl = doc.getString("audioUrl").orEmpty()
+              val recDeviceId = doc.getString("deviceId").orEmpty()
+              val isFromOtherDevice = recDeviceId.isNotBlank() && recDeviceId != myDeviceId
+              val isReadyInWebsite =
+                uploadStatus == "UPLOADED" || chunkCount > 0L || audioUrl.isNotBlank()
+
+              if ((change.type == DocumentChange.Type.ADDED || change.type == DocumentChange.Type.MODIFIED) &&
+                isFromOtherDevice &&
+                isReadyInWebsite &&
+                !doc.metadata.hasPendingWrites() &&
+                !prefs.hasNotifiedRecordingId(recId)
+              ) {
+                knownServerRecordingIds.add(recId)
+                SyncNotificationHelper.notifyRecordingReachedWebsite(
+                  context = applicationContext,
+                  recordingId = recId,
+                  contactName = doc.getString("contactName").orEmpty(),
+                  phoneNumber = doc.getString("phoneNumber").orEmpty(),
+                  callDirection = doc.getString("callDirection").orEmpty(),
+                  durationSeconds = doc.getLong("durationSeconds") ?: 0L,
+                  deviceName = doc.getString("deviceName").orEmpty(),
+                  viaWebhook = uploadStatus == "UPLOADED",
+                )
+              } else if (change.type == DocumentChange.Type.ADDED) {
+                knownServerRecordingIds.add(recId)
+              }
+            }
+          }
     } catch (e: Exception) {
       Log.w(TAG, "Unable to register remote sync listener: ${e.message}")
     }
@@ -599,6 +744,13 @@ class CallMonitorService : Service() {
     remoteSyncListener = null
     deviceSyncListener?.remove()
     deviceSyncListener = null
+    recordingsAlertListener?.remove()
+    recordingsAlertListener = null
+    syncBatchesAlertListener?.remove()
+    syncBatchesAlertListener = null
+    knownServerRecordingIds.clear()
+    isInitialRecordingsSnapshot = true
+    isInitialBatchesSnapshot = true
     remoteSyncUid = null
   }
 
@@ -632,8 +784,12 @@ class CallMonitorService : Service() {
       val shouldWatchFolder =
         prefs.deviceCallFolderUri.isNotBlank() && prefs.autoImportDeviceCallFolder
       val hasPendingOffline = PendingCloudUploadManager.hasPendingItems(appCtx)
+      val shouldListenSyncAlerts =
+        prefs.notifyOnWebsiteSync &&
+          SyncNotificationHelper.hasNotificationPermission(appCtx) &&
+          Firebase.auth.currentUser != null
 
-      if (!shouldMonitorCalls && !shouldWatchFolder && !hasPendingOffline) return
+      if (!shouldMonitorCalls && !shouldWatchFolder && !hasPendingOffline && !shouldListenSyncAlerts) return
 
       val intent =
         Intent(appCtx, CallMonitorService::class.java).apply { action = ACTION_START_MONITOR }

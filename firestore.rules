@@ -39,6 +39,16 @@ service cloud.firestore {
              (!('remoteSyncNonce' in data) || (data.remoteSyncNonce is int && data.remoteSyncNonce >= 0)) &&
              (!('remoteSyncFolderLabel' in data) || (data.remoteSyncFolderLabel is string && data.remoteSyncFolderLabel.size() <= 160)) &&
              (!('remoteSyncStatus' in data) || (data.remoteSyncStatus is string && data.remoteSyncStatus.size() <= 200)) &&
+             (!('savedSearches' in data) || (
+               data.savedSearches is list &&
+               data.savedSearches.size() <= 15 &&
+               (data.savedSearches.size() == 0 || (data.savedSearches[0] is string && data.savedSearches[0].size() >= 1 && data.savedSearches[0].size() <= 80))
+             )) &&
+             (!('savedTags' in data) || (
+               data.savedTags is list &&
+               data.savedTags.size() <= 20 &&
+               (data.savedTags.size() == 0 || (data.savedTags[0] is string && data.savedTags[0].size() >= 1 && data.savedTags[0].size() <= 32))
+             )) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -112,6 +122,22 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidSyncBatchNotification(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+             data.batchId is string && data.batchId.size() >= 1 && data.batchId.size() <= 128 &&
+             data.sourceDeviceId is string && data.sourceDeviceId.size() >= 1 && data.sourceDeviceId.size() <= 128 &&
+             data.sourceDeviceName is string && data.sourceDeviceName.size() <= 80 &&
+             data.recordingIds is list && data.recordingIds.size() >= 1 && data.recordingIds.size() <= 100 &&
+             data.recordingIds[0] is string && data.recordingIds[0].size() >= 1 && data.recordingIds[0].size() <= 128 &&
+             data.recordingCount is int && data.recordingCount >= 1 && data.recordingCount <= 1000 &&
+             data.totalDurationSeconds is int && data.totalDurationSeconds >= 0 && data.totalDurationSeconds <= 8640000 &&
+             data.latestCallerLabel is string && data.latestCallerLabel.size() <= 120 &&
+             data.viaWebhook is bool &&
+             (!('targetDeviceCount' in data) || (data.targetDeviceCount is int && data.targetDeviceCount >= 0 && data.targetDeviceCount <= 1000)) &&
+             (!('isTest' in data) || data.isTest is bool) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if isOwner(userId);
@@ -119,7 +145,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'webhookUrl', 'autoRecordCalls', 'autoUploadToWebsite', 'audioQuality', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'webhookUrl', 'webhookAuthToken', 'autoRecordCalls', 'autoUploadToWebsite', 'audioQuality', 'remoteSyncNonce', 'remoteSyncFolderLabel', 'remoteSyncStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'webhookUrl', 'webhookAuthToken', 'autoRecordCalls', 'autoUploadToWebsite', 'audioQuality', 'remoteSyncNonce', 'remoteSyncFolderLabel', 'remoteSyncStatus', 'savedSearches', 'savedTags', 'createdAt', 'updatedAt']) &&
                        isValidUserConfig(incoming());
 
       allow update: if isOwner(userId) &&
@@ -129,7 +155,8 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'webhookUrl', 'webhookAuthToken', 'autoRecordCalls', 'autoUploadToWebsite', 'audioQuality', 'updatedAt']) ||
-                         incoming().diff(existing()).affectedKeys().hasOnly(['remoteSyncNonce', 'remoteSyncFolderLabel', 'remoteSyncStatus', 'updatedAt'])
+                         incoming().diff(existing()).affectedKeys().hasOnly(['remoteSyncNonce', 'remoteSyncFolderLabel', 'remoteSyncStatus', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['savedSearches', 'savedTags', 'updatedAt'])
                        );
 
       allow delete: if isOwner(userId) && isValidId(userId);
@@ -217,6 +244,22 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      match /sync_batches/{batchId} {
+        allow get: if isOwner(userId) && isValidId(batchId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(batchId) &&
+                         incoming().batchId == batchId &&
+                         incoming().keys().hasAll(['userId', 'batchId', 'sourceDeviceId', 'sourceDeviceName', 'recordingIds', 'recordingCount', 'totalDurationSeconds', 'latestCallerLabel', 'viaWebhook', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'batchId', 'sourceDeviceId', 'sourceDeviceName', 'recordingIds', 'recordingCount', 'totalDurationSeconds', 'latestCallerLabel', 'viaWebhook', 'targetDeviceCount', 'isTest', 'createdAt']) &&
+                         isValidSyncBatchNotification(incoming(), userId);
+
+        allow update: if false;
+
+        allow delete: if isOwner(userId) && isValidId(batchId);
       }
     }
   }

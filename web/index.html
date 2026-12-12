@@ -211,6 +211,45 @@
             </div>
           </div>
 
+          <!-- Direct Call Logs Export Bar -->
+          <div class="card vault-export-bar" id="vaultExportBar" role="region" aria-label="কল লগ এক্সপোর্ট">
+            <div class="vault-export-meta">
+              <h3>কল লগ এক্সপোর্ট (Excel / CSV)</h3>
+              <p class="feed-sub" id="vaultExportSummary">ক্লাউড ভল্টের সব কল লগ সরাসরি Microsoft Excel (.xls) অথবা CSV (.csv) ফাইলে ডাউনলোড করুন।</p>
+            </div>
+            <div class="vault-export-actions">
+              <button type="button" class="btn btn-primary btn-compact" id="exportAllExcelBtn">সব কল Excel (.xls)</button>
+              <button type="button" class="btn btn-secondary btn-compact" id="exportAllCsvBtn">সব কল CSV (.csv)</button>
+              <button type="button" class="btn btn-ghost btn-compact hidden" id="exportFilteredExcelBtn">ফিল্টারকৃত Excel</button>
+              <button type="button" class="btn btn-ghost btn-compact hidden" id="exportFilteredCsvBtn">ফিল্টারকৃত CSV</button>
+            </div>
+          </div>
+
+          <!-- Website & Closed-App Sync Notifications Card -->
+          <div class="card vault-notif-card" id="vaultNotifCard" role="region" aria-label="সিঙ্ক নোটিফিকেশন সেটিংস">
+            <div class="notif-header">
+              <div class="notif-meta">
+                <div class="notif-title-row">
+                  <h3>রিয়েলটাইম ও ব্যাচ সিঙ্ক নোটিফিকেশন</h3>
+                  <span class="tag amber" id="webNotifStatusBadge">যাচাই হচ্ছে...</span>
+                  <span class="tag cyan hidden" id="webPushDevicesBadge">0টি ডিভাইস পুশ-সক্রিয়</span>
+                </div>
+                <p class="feed-sub" id="webNotifDetail">
+                  ফোন থেকে এক বা একাধিক কল রেকর্ডিং ওয়েবসাইটে পৌঁছালেই ভল্টের সব সংযুক্ত ডিভাইসে ও অ্যাপ বন্ধ থাকলেও ব্যাচ পুশ নোটিফিকেশন যাবে।
+                </p>
+              </div>
+              <div class="notif-actions">
+                <button type="button" class="btn btn-primary btn-compact" id="enableWebNotifBtn">নোটিফিকেশন চালু করুন</button>
+                <button type="button" class="btn btn-secondary btn-compact" id="testWebNotifBtn">টেস্ট নোটিফিকেশন</button>
+                <button type="button" class="btn btn-secondary btn-compact" id="testBatchPushBtn">সব ডিভাইসে ব্যাচ পুশ</button>
+                <label class="notif-sound-toggle">
+                  <input type="checkbox" id="webNotifSoundToggle" checked />
+                  <span>সাউন্ড অ্যালার্ট</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
           <!-- Multi-Device Sync Registry -->
           <div class="card multi-device-card" id="multiDeviceCard" role="region" aria-label="সংযুক্ত ডিভাইসসমূহ">
             <div class="multi-device-header">
@@ -294,6 +333,7 @@
                 <path d="M20 20L16.65 16.65" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
               </svg>
               <input id="cloudSearchInput" type="search" autocomplete="off" placeholder="নাম, ফোন নম্বর, নোট বা ট্যাগ দিয়ে খুঁজুন..." aria-label="কল রেকর্ডিং, নোট ও ট্যাগ খুঁজুন" />
+              <button class="search-save-btn hidden" id="saveSearchBtn" type="button" title="এই সার্চটি সংরক্ষণ করুন">সেভ</button>
               <button class="search-clear-btn hidden" id="clearCloudSearchBtn" type="button" aria-label="সার্চ মুছুন">×</button>
             </div>
             <div class="filter-chips" id="directionFilterGroup" role="group" aria-label="কলের ধরন ফিল্টার">
@@ -302,6 +342,73 @@
               <button class="chip" type="button" data-filter="OUTGOING">আউটগোয়িং</button>
               <button class="chip" type="button" data-filter="MANUAL">ম্যানুয়াল</button>
               <button class="chip" type="button" data-filter="HAS_NOTES">নোট/ট্যাগযুক্ত</button>
+            </div>
+          </div>
+
+          <!-- Saved Recent Searches & Quick-Filter Tags -->
+          <div class="saved-filters-panel" id="savedFiltersPanel" role="region" aria-label="সংরক্ষিত সার্চ ও ট্যাগ">
+            <div class="saved-filter-row hidden" id="savedSearchesRow">
+              <span class="vault-range-label">সাম্প্রতিক সার্চ:</span>
+              <div class="saved-chips-list" id="savedSearchesList"></div>
+              <button type="button" class="btn btn-ghost btn-compact" id="clearSavedSearchesBtn">সব মুছুন</button>
+            </div>
+            <div class="saved-filter-row" id="savedTagsRow">
+              <span class="vault-range-label">সংরক্ষিত ট্যাগ:</span>
+              <div class="saved-chips-list" id="savedTagsList"></div>
+              <div class="saved-tag-add-wrap">
+                <button type="button" class="btn btn-secondary btn-compact hidden" id="pinActiveTagBtn">★ ট্যাগ সেভ</button>
+                <input id="newSavedTagInput" class="saved-tag-input" type="text" maxlength="32" placeholder="নতুন ট্যাগ পিন করুন..." aria-label="সংরক্ষিত ট্যাগ যোগ করুন" />
+                <button type="button" class="btn btn-secondary btn-compact" id="addSavedTagBtn">+ ট্যাগ সেভ</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Duration & Specific Date Range Filters -->
+          <div class="vault-range-panel" id="vaultRangePanel" role="region" aria-label="সময়কাল ও তারিখ রেঞ্জ ফিল্টার">
+            <div class="vault-range-row">
+              <span class="vault-range-label">সময়কাল:</span>
+              <div class="filter-chips vault-range-chips" id="durationFilterGroup" role="group" aria-label="কলের সময়কাল রেঞ্জ">
+                <button class="chip active" type="button" data-duration="ALL">সব সময়</button>
+                <button class="chip" type="button" data-duration="SHORT">&lt; ৩০ সেঃ</button>
+                <button class="chip" type="button" data-duration="MEDIUM">৩০সে – ২মি</button>
+                <button class="chip" type="button" data-duration="LONG">২ – ৫ মিঃ</button>
+                <button class="chip" type="button" data-duration="EXTENDED">৫+ মিঃ</button>
+              </div>
+              <div class="vault-custom-inputs">
+                <label class="range-input-wrap" aria-label="ন্যূনতম সময়কাল (সেকেন্ড)">
+                  <span>থেকে</span>
+                  <input id="minDurationInput" class="vault-range-input" type="number" min="0" step="1" inputmode="numeric" placeholder="০" />
+                  <span>সেঃ</span>
+                </label>
+                <span class="range-sep">–</span>
+                <label class="range-input-wrap" aria-label="সর্বোচ্চ সময়কাল (সেকেন্ড)">
+                  <span>পর্যন্ত</span>
+                  <input id="maxDurationInput" class="vault-range-input" type="number" min="0" step="1" inputmode="numeric" placeholder="সর্বোচ্চ" />
+                  <span>সেঃ</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="vault-range-row">
+              <span class="vault-range-label">তারিখ:</span>
+              <div class="filter-chips vault-range-chips" id="dateRangeFilterGroup" role="group" aria-label="তারিখ রেঞ্জ">
+                <button class="chip active" type="button" data-date-range="ALL">সব তারিখ</button>
+                <button class="chip" type="button" data-date-range="TODAY">আজ</button>
+                <button class="chip" type="button" data-date-range="LAST_7">গত ৭ দিন</button>
+                <button class="chip" type="button" data-date-range="LAST_30">গত ৩০ দিন</button>
+              </div>
+              <div class="vault-custom-inputs">
+                <label class="range-input-wrap range-date-wrap" aria-label="শুরুর তারিখ">
+                  <span>শুরু</span>
+                  <input id="dateFromInput" class="vault-range-input vault-date-input" type="date" />
+                </label>
+                <span class="range-sep">–</span>
+                <label class="range-input-wrap range-date-wrap" aria-label="শেষের তারিখ">
+                  <span>শেষ</span>
+                  <input id="dateToInput" class="vault-range-input vault-date-input" type="date" />
+                </label>
+                <button type="button" class="btn btn-secondary btn-compact hidden" id="clearRangeFiltersBtn">রেঞ্জ রিসেট</button>
+              </div>
             </div>
           </div>
 
@@ -322,6 +429,7 @@
               <div class="batch-actions hidden" id="batchActionsGroup">
                 <span class="tag" id="selectedCountBadge">0টি নির্বাচিত</span>
                 <button type="button" class="btn btn-secondary btn-compact" id="batchTagBtn">ব্যাচ ট্যাগ</button>
+                <button type="button" class="btn btn-primary btn-compact" id="batchExportExcelBtn">Excel এক্সপোর্ট (.xls)</button>
                 <button type="button" class="btn btn-secondary btn-compact" id="batchExportCsvBtn">CSV এক্সপোর্ট</button>
                 <button type="button" class="btn btn-secondary btn-compact" id="batchExportJsonBtn">JSON এক্সপোর্ট</button>
                 <button type="button" class="btn btn-danger btn-compact" id="batchDeleteBtn">নির্বাচিত মুছুন</button>

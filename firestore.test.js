@@ -161,6 +161,35 @@ test("UserConfig create, update, and cross-user isolation", async () => {
     })
   );
 
+  // Save & clear recent search queries and saved quick-filter tags
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      savedSearches: ["Rahim", "01712"],
+      savedTags: ["গুরুত্বপূর্ণ", "ক্লায়েন্ট"],
+      updatedAt: new Date(Date.now() - 650),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      savedSearches: [],
+      updatedAt: new Date(Date.now() - 620),
+    })
+  );
+
+  // Reject non-list or > 15 savedSearches
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      savedSearches: "Rahim",
+      updatedAt: new Date(Date.now() - 600),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      savedSearches: Array.from({ length: 16 }, (_, i) => `q_${i}`),
+      updatedAt: new Date(Date.now() - 580),
+    })
+  );
+
   // Reject immutable createdAt modification
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
@@ -401,3 +430,61 @@ test("Multi-device registry CRUD, rename, heartbeat update, and cross-user isola
   // Owner delete succeeds
   await assertSucceeds(devRef.delete());
 });
+
+test("SyncBatchNotification create, validation, immutable update rejection, and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 3000);
+  const batchId = "batch_20261211_001";
+  const batchRef = aliceDb.collection("users").doc(ALICE_UID).collection("sync_batches").doc(batchId);
+
+  const validBatchPayload = {
+    userId: ALICE_UID,
+    batchId,
+    sourceDeviceId: "dev_android_1",
+    sourceDeviceName: "Samsung S23",
+    recordingIds: ["rec_001", "rec_002", "rec_003"],
+    recordingCount: 3,
+    totalDurationSeconds: 185,
+    latestCallerLabel: "Karim Enterprise",
+    viaWebhook: true,
+    targetDeviceCount: 4,
+    isTest: false,
+    createdAt: ts,
+  };
+
+  await assertSucceeds(batchRef.set(validBatchPayload));
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("sync_batches").get());
+
+  // Immutable: updates rejected
+  await assertFails(batchRef.update({ recordingCount: 5 }));
+
+  // Reject mismatched batchId or empty recordingIds
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("sync_batches").doc("other_batch").set(validBatchPayload)
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("sync_batches").doc("batch_empty").set({
+      ...validBatchPayload,
+      batchId: "batch_empty",
+      recordingIds: [],
+    })
+  );
+
+  // Reject ghost field
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("sync_batches").doc("batch_ghost").set({
+      ...validBatchPayload,
+      batchId: "batch_ghost",
+      extraField: "hack",
+    })
+  );
+
+  // Cross-user access blocked
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("sync_batches").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("sync_batches").doc(batchId).delete());
+
+  // Owner delete succeeds
+  await assertSucceeds(batchRef.delete());
+});
+

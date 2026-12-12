@@ -30,6 +30,7 @@ import com.example.recording.LiveRecorderState
 import com.example.recording.PendingCloudUploadManager
 import com.example.recording.PlaybackState
 import com.example.recording.RecorderStateHolder
+import com.example.recording.SyncNotificationHelper
 import com.example.ui.security.AppLockController
 import com.google.firebase.firestore.FirebaseFirestoreException
 import java.io.File
@@ -90,6 +91,9 @@ class CallSyncViewModel(
   private val _autoSpeakerDuringCall = MutableStateFlow(prefsStore.autoSpeakerDuringCall)
   val autoSpeakerDuringCall: StateFlow<Boolean> = _autoSpeakerDuringCall.asStateFlow()
 
+  private val _notifyOnWebsiteSync = MutableStateFlow(prefsStore.notifyOnWebsiteSync)
+  val notifyOnWebsiteSync: StateFlow<Boolean> = _notifyOnWebsiteSync.asStateFlow()
+
   private val _actionMessage = MutableStateFlow<String?>(null)
   val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
@@ -121,8 +125,16 @@ class CallSyncViewModel(
     )
   val deviceFolderState: StateFlow<DeviceFolderUiState> = _deviceFolderState.asStateFlow()
 
+  private val _savedSearches = MutableStateFlow(prefsStore.getSavedSearches(currentUserId))
+  val savedSearches: StateFlow<List<String>> = _savedSearches.asStateFlow()
+
+  private val _savedFilterTags = MutableStateFlow(prefsStore.getSavedFilterTags(currentUserId))
+  val savedFilterTags: StateFlow<List<String>> = _savedFilterTags.asStateFlow()
+
+  private var pendingVaultPrefWrites = 0
   private val cloudSyncMutex = Mutex()
   private val autoSyncedAttemptIds = HashSet<String>()
+  private var batchUploadJob: kotlinx.coroutines.Job? = null
 
   val userConfigState: StateFlow<UiState<UserConfig?>> =
     repository
@@ -133,6 +145,12 @@ class CallSyncViewModel(
           prefsStore.webhookUrl = cfg.webhookUrl
           prefsStore.webhookAuthToken = cfg.webhookAuthToken
           prefsStore.audioQuality = AudioQuality.safeValueOf(cfg.audioQuality)
+          if (pendingVaultPrefWrites == 0) {
+            _savedSearches.value = cfg.savedSearches
+            prefsStore.setSavedSearches(currentUserId, cfg.savedSearches)
+            _savedFilterTags.value = cfg.savedTags
+            prefsStore.setSavedFilterTags(currentUserId, cfg.savedTags)
+          }
           if (cfg.remoteSyncNonce > 0L) {
             DeviceCallFolderImporter.handleRemoteSyncRequestIfNeeded(
               appContext,
@@ -454,6 +472,18 @@ class CallSyncViewModel(
           )
         if (!WebsiteWebhookUploader.isValidHttpUrl(targetUrl)) {
           _uploadingIds.update { it - recording.id }
+          if (chunkRes.isSuccess) {
+            SyncNotificationHelper.notifyRecordingReachedWebsite(
+              context = appContext,
+              recordingId = recording.id,
+              contactName = recording.contactName,
+              phoneNumber = recording.phoneNumber,
+              callDirection = recording.callDirection,
+              durationSeconds = recording.durationSeconds,
+              deviceName = recording.deviceName.ifBlank { DeviceIdentityManager.getDeviceName(appContext) },
+              viaWebhook = false,
+            )
+          }
           _actionMessage.value =
             if (chunkRes.isSuccess) "অডিও ওয়েবসাইট ক্লাউড ভল্টে সিঙ্ক হয়েছে ✓"
             else chunkRes.exceptionOrNull()?.localizedMessage ?: "ক্লাউড সিঙ্ক ব্যর্থ হয়েছে"
@@ -513,6 +543,19 @@ class CallSyncViewModel(
         ),
       )
 
+      if (outcome.success) {
+        SyncNotificationHelper.notifyRecordingReachedWebsite(
+          context = appContext,
+          recordingId = recording.id,
+          contactName = recording.contactName,
+          phoneNumber = recording.phoneNumber,
+          callDirection = recording.callDirection,
+          durationSeconds = recording.durationSeconds,
+          deviceName = recording.deviceName.ifBlank { DeviceIdentityManager.getDeviceName(appContext) },
+          viaWebhook = true,
+        )
+      }
+
       _uploadingIds.update { it - recording.id }
       _actionMessage.value =
         if (outcome.success) {
@@ -524,6 +567,10 @@ class CallSyncViewModel(
   }
 
   fun uploadAllPending(recordings: List<CallRecording>) {
+    if (batchUploadJob?.isActive == true) {
+      _actionMessage.value = "একটি ব্যাচ আপলোড ইতিমধ্যে চলছে..."
+      return
+    }
     val pending =
       recordings.filter {
         val status = UploadStatus.safeValueOf(it.uploadStatus)
@@ -535,7 +582,195 @@ class CallSyncViewModel(
       _actionMessage.value = "সিঙ্ক করার মতো কোনো অপেক্ষমাণ রেকর্ডিং নেই"
       return
     }
-    pending.forEach { uploadRecordingToWebsite(it) }
+    if (pending.size == 1) {
+      uploadRecordingToWebsite(pending.first())
+      return
+    }
+
+    batchUploadJob =
+      viewModelScope.launch {
+        val batchId =
+          "batch_${java.util.UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val targetUrl = prefsStore.webhookUrl.trim()
+        val hasValidWebhook = WebsiteWebhookUploader.isValidHttpUrl(targetUrl)
+        val succeeded = mutableListOf<Pair<CallRecording, Boolean>>()
+
+        for (recording in pending) {
+          if (recording.id.isBlank()) continue
+          val localFile =
+            HiddenVaultStorage.resolvePlayableFile(
+              context = appContext,
+              localFilePath = recording.localFilePath,
+              recordingId = recording.id,
+              fileName = recording.fileName,
+            )
+          if (localFile == null || !localFile.exists() || localFile.length() <= 0L) {
+            continue
+          }
+
+          _uploadingIds.update { it + recording.id }
+          try {
+            var chunksReady = recording.audioChunkCount > 0L
+            if (!chunksReady) {
+              val chunkRes =
+                repository.syncRecordingAudioChunks(
+                  userId = currentUserId,
+                  recordingId = recording.id,
+                  file = localFile,
+                  mimeType = recording.audioMimeType.ifBlank { "audio/mp4" },
+                )
+              chunksReady = chunkRes.isSuccess
+            }
+
+            if (!hasValidWebhook) {
+              if (chunksReady) {
+                succeeded += (recording to false)
+              }
+              continue
+            }
+
+            repository.updateRecordingUploadStatus(
+              userId = currentUserId,
+              recordingId = recording.id,
+              status = UploadStatus.UPLOADING,
+              endpoint = targetUrl,
+              httpCode = 0,
+              serverResponse = "ব্যাচ হিসেবে ওয়েবসাইটে পাঠানো হচ্ছে...",
+              uploadedAtEpochMs = 0L,
+            )
+
+            val outcome =
+              webhookUploader.uploadRecording(
+                file = localFile,
+                recording = recording,
+                recordingId = recording.id,
+                webhookUrl = targetUrl,
+                authToken = prefsStore.webhookAuthToken,
+                suppressIndividualPush = true,
+                batchId = batchId,
+              )
+
+            val nextStatus = if (outcome.success) UploadStatus.UPLOADED else UploadStatus.FAILED
+            val uploadedAt = if (outcome.success) System.currentTimeMillis() else 0L
+            repository.updateRecordingUploadStatus(
+              userId = currentUserId,
+              recordingId = recording.id,
+              status = nextStatus,
+              endpoint = targetUrl,
+              httpCode = outcome.httpCode,
+              serverResponse = outcome.message,
+              uploadedAtEpochMs = uploadedAt,
+              audioUrl = outcome.blobUrl,
+            )
+
+            repository.addUploadLog(
+              currentUserId,
+              WebhookLog(
+                userId = currentUserId,
+                recordingId = recording.id,
+                fileName = recording.fileName,
+                targetUrl = targetUrl,
+                httpStatus = outcome.httpCode.toLong(),
+                success = outcome.success,
+                responseMessage = outcome.message,
+                durationMs = outcome.durationMs,
+              ),
+            )
+
+            if (outcome.success) {
+              succeeded += (recording to true)
+            } else if (chunksReady && recording.audioChunkCount == 0L) {
+              succeeded += (recording to false)
+            }
+          } finally {
+            _uploadingIds.update { it - recording.id }
+          }
+        }
+
+        val deviceName = DeviceIdentityManager.getDeviceName(appContext)
+        if (succeeded.size >= 2) {
+          val recIds = succeeded.map { it.first.id }
+          val totalDuration = succeeded.sumOf { it.first.durationSeconds }
+          val latest = succeeded.last().first
+          val latestLabel = latest.contactName.ifBlank { latest.phoneNumber.ifBlank { "কল রেকর্ডিং" } }
+          val anyViaWebhook = succeeded.any { it.second }
+          val deviceCount = repository.getActiveDeviceCount(currentUserId)
+
+          SyncNotificationHelper.notifyBatchUploadedToWebsite(
+            context = appContext,
+            recordingIds = recIds,
+            latestCallerLabel = latestLabel,
+            viaWebhook = anyViaWebhook,
+            batchId = batchId,
+            totalDurationSeconds = totalDuration,
+            sourceDeviceName = deviceName,
+            targetDeviceCount = deviceCount,
+          )
+
+          repository.createSyncBatchNotification(
+            userId = currentUserId,
+            batchId = batchId,
+            sourceDeviceId = currentDeviceId,
+            sourceDeviceName = deviceName,
+            recordingIds = recIds,
+            recordingCount = recIds.size.toLong(),
+            totalDurationSeconds = totalDuration,
+            latestCallerLabel = latestLabel,
+            viaWebhook = anyViaWebhook,
+            targetDeviceCount = deviceCount.toLong(),
+          )
+
+          webhookUploader.sendBatchPushNotification(
+            webhookUrl = prefsStore.webhookUrl,
+            authToken = prefsStore.webhookAuthToken,
+            userId = currentUserId,
+            batchId = batchId,
+            recordingIds = recIds,
+            recordingCount = recIds.size,
+            totalDurationSeconds = totalDuration,
+            latestCallerLabel = latestLabel,
+            sourceDeviceId = currentDeviceId,
+            sourceDeviceName = deviceName,
+            viaWebhook = anyViaWebhook,
+          )
+
+          _actionMessage.value =
+            "${succeeded.size}টি রেকর্ডিং একসাথে সিঙ্ক ও সব ডিভাইসে ব্যাচ নোটিফিকেশন পাঠানো হয়েছে ✓"
+        } else if (succeeded.size == 1) {
+          val (onlyRec, viaWebhook) = succeeded.first()
+          val onlyDevName = onlyRec.deviceName.ifBlank { deviceName }
+          SyncNotificationHelper.notifyRecordingReachedWebsite(
+            context = appContext,
+            recordingId = onlyRec.id,
+            contactName = onlyRec.contactName,
+            phoneNumber = onlyRec.phoneNumber,
+            callDirection = onlyRec.callDirection,
+            durationSeconds = onlyRec.durationSeconds,
+            deviceName = onlyDevName,
+            viaWebhook = viaWebhook,
+          )
+          if (viaWebhook) {
+            val singleCaller =
+              onlyRec.contactName.ifBlank { onlyRec.phoneNumber.ifBlank { "কল রেকর্ডিং" } }
+            webhookUploader.sendBatchPushNotification(
+              webhookUrl = prefsStore.webhookUrl,
+              authToken = prefsStore.webhookAuthToken,
+              userId = currentUserId,
+              batchId = batchId,
+              recordingIds = listOf(onlyRec.id),
+              recordingCount = 1,
+              totalDurationSeconds = onlyRec.durationSeconds,
+              latestCallerLabel = singleCaller,
+              sourceDeviceId = currentDeviceId,
+              sourceDeviceName = onlyDevName,
+              viaWebhook = true,
+            )
+          }
+          _actionMessage.value = "১টি রেকর্ডিং ওয়েবসাইটে পাঠানো হয়েছে ✓"
+        } else {
+          _actionMessage.value = "কোনো অপেক্ষমাণ রেকর্ডিং আপলোড করা যায়নি"
+        }
+      }
   }
 
   fun updateRecordingDetails(
@@ -719,6 +954,78 @@ class CallSyncViewModel(
     _actionMessage.value =
       if (enabled) "স্পিকার অ্যাসিস্ট চালু — কল রেকর্ডে উভয় পাশের ভয়েস আরও স্পষ্ট হবে"
       else "স্পিকার অ্যাসিস্ট বন্ধ করা হয়েছে"
+  }
+
+  fun toggleNotifyOnWebsiteSync(enabled: Boolean) {
+    prefsStore.notifyOnWebsiteSync = enabled
+    _notifyOnWebsiteSync.value = enabled
+    if (enabled) {
+      SyncNotificationHelper.ensureSyncChannel(appContext)
+      CallMonitorService.start(appContext)
+    }
+    _actionMessage.value =
+      if (enabled) "ওয়েবসাইট সিঙ্ক নোটিফিকেশন চালু হয়েছে ✓ (অ্যাপ বন্ধ থাকলেও আসবে)"
+      else "ওয়েবসাইট সিঙ্ক নোটিফিকেশন বন্ধ করা হয়েছে"
+  }
+
+  fun sendTestSyncNotification() {
+    val sent = SyncNotificationHelper.sendTestSyncNotification(appContext)
+    _actionMessage.value =
+      if (sent) "টেস্ট নোটিফিকেশন পাঠানো হয়েছে ✓"
+      else "নোটিফিকেশন অনুমতি দিন — তাহলে অ্যাপ বন্ধ থাকলেও অ্যালার্ট পাবেন"
+  }
+
+  fun sendTestBatchSyncNotification() {
+    viewModelScope.launch {
+      val batchId = "batch_test_${System.currentTimeMillis()}"
+      val devName = DeviceIdentityManager.getDeviceName(appContext)
+      val loaded = (recordingsState.value as? UiState.Success)?.data.orEmpty()
+      val sampleIds = loaded.mapNotNull { it.id.takeIf(String::isNotBlank) }.take(3).ifEmpty {
+        listOf("test_rec_1", "test_rec_2")
+      }
+      val sampleDuration = loaded.take(3).sumOf { it.durationSeconds }.coerceAtLeast(45L)
+      val sampleCaller =
+        loaded.firstOrNull()?.let { it.contactName.ifBlank { it.phoneNumber } } ?: "টেস্ট কল সিঙ্ক"
+      val activeCount = repository.getActiveDeviceCount(currentUserId)
+
+      val localOk = SyncNotificationHelper.sendTestBatchSyncNotification(appContext, activeCount)
+
+      repository.createSyncBatchNotification(
+        userId = currentUserId,
+        batchId = batchId,
+        sourceDeviceId = currentDeviceId,
+        sourceDeviceName = devName,
+        recordingIds = sampleIds,
+        recordingCount = sampleIds.size.toLong(),
+        totalDurationSeconds = sampleDuration,
+        latestCallerLabel = sampleCaller,
+        viaWebhook = true,
+        targetDeviceCount = activeCount.toLong(),
+        isTest = true,
+      )
+
+      webhookUploader.sendBatchPushNotification(
+        webhookUrl = prefsStore.webhookUrl,
+        authToken = prefsStore.webhookAuthToken,
+        userId = currentUserId,
+        batchId = batchId,
+        recordingIds = sampleIds,
+        recordingCount = sampleIds.size,
+        totalDurationSeconds = sampleDuration,
+        latestCallerLabel = sampleCaller,
+        sourceDeviceId = currentDeviceId,
+        sourceDeviceName = devName,
+        viaWebhook = true,
+        isTest = true,
+      )
+
+      _actionMessage.value =
+        if (localOk) {
+          "সব সংযুক্ত ডিভাইসে (${maxOf(activeCount, 1)}টি ক্লাউড ডিভাইস + ব্রাউজার) ব্যাচ পুশ পাঠানো হয়েছে ✓"
+        } else {
+          "নোটিফিকেশন অনুমতি দিন — তবে অন্যান্য সংযুক্ত ডিভাইস ও ব্রাউজারে ব্যাচ পুশ পাঠানো হয়েছে"
+        }
+    }
   }
 
   fun testWebhookConnection(webhookUrl: String, authToken: String) {
@@ -971,6 +1278,72 @@ class CallSyncViewModel(
       )
     }
     _actionMessage.value = "ডিভাইস কল ফোল্ডার সংযোগ বিচ্ছিন্ন করা হয়েছে"
+  }
+
+  fun saveSearchQuery(rawQuery: String) {
+    val clean = rawQuery.trim().take(80)
+    if (clean.isEmpty()) return
+    val next =
+      (listOf(clean) + _savedSearches.value.filterNot { it.equals(clean, ignoreCase = true) })
+        .take(15)
+    _savedSearches.value = next
+    prefsStore.setSavedSearches(currentUserId, next)
+    persistVaultPreferences(savedSearches = next)
+  }
+
+  fun removeSavedSearch(query: String) {
+    val next = _savedSearches.value.filterNot { it.equals(query, ignoreCase = true) }
+    _savedSearches.value = next
+    prefsStore.setSavedSearches(currentUserId, next)
+    persistVaultPreferences(savedSearches = next)
+  }
+
+  fun clearSavedSearches() {
+    _savedSearches.value = emptyList()
+    prefsStore.setSavedSearches(currentUserId, emptyList())
+    persistVaultPreferences(savedSearches = emptyList())
+  }
+
+  fun saveFilterTag(rawTag: String) {
+    val clean = rawTag.trim().removePrefix("#").trim().take(32)
+    if (clean.isEmpty()) return
+    val next =
+      (listOf(clean) + _savedFilterTags.value.filterNot { it.equals(clean, ignoreCase = true) })
+        .take(20)
+    _savedFilterTags.value = next
+    prefsStore.setSavedFilterTags(currentUserId, next)
+    persistVaultPreferences(savedTags = next)
+  }
+
+  fun removeSavedFilterTag(tag: String) {
+    val next = _savedFilterTags.value.filterNot { it.equals(tag, ignoreCase = true) }
+    _savedFilterTags.value = next
+    prefsStore.setSavedFilterTags(currentUserId, next)
+    persistVaultPreferences(savedTags = next)
+  }
+
+  fun clearSavedFilterTags() {
+    _savedFilterTags.value = emptyList()
+    prefsStore.setSavedFilterTags(currentUserId, emptyList())
+    persistVaultPreferences(savedTags = emptyList())
+  }
+
+  private fun persistVaultPreferences(
+    savedSearches: List<String>? = null,
+    savedTags: List<String>? = null,
+  ) {
+    pendingVaultPrefWrites += 1
+    viewModelScope.launch {
+      try {
+        repository.saveVaultFilterPreferences(
+          userId = currentUserId,
+          savedSearches = savedSearches,
+          savedTags = savedTags,
+        )
+      } finally {
+        pendingVaultPrefWrites = (pendingVaultPrefWrites - 1).coerceAtLeast(0)
+      }
+    }
   }
 
   fun clearMessage() {

@@ -58,9 +58,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,6 +119,10 @@ import com.example.model.UploadStatus
 import com.example.recording.HiddenVaultStorage
 import com.example.recording.PlaybackState
 import com.example.ui.UiState
+import com.example.ui.components.SavedVaultFiltersBar
+import com.example.ui.components.VaultRangeFilterBar
+import com.example.ui.components.VaultRangeFilterState
+import com.example.ui.components.matchesVaultRangeFilter
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CoralContainer
@@ -132,6 +141,7 @@ import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -152,6 +162,13 @@ fun RecordingsLibraryScreen(
   currentDeviceId: String = "",
   requestedDeviceFilter: String? = null,
   onConsumeRequestedDeviceFilter: () -> Unit = {},
+  savedSearches: List<String> = emptyList(),
+  savedFilterTags: List<String> = emptyList(),
+  onSaveSearchQuery: (String) -> Unit = {},
+  onRemoveSavedSearch: (String) -> Unit = {},
+  onClearSavedSearches: () -> Unit = {},
+  onSaveFilterTag: (String) -> Unit = {},
+  onRemoveSavedFilterTag: (String) -> Unit = {},
   onTogglePlay: (CallRecording) -> Unit,
   onSeekAudio: (Int) -> Unit,
   onToggleSpeechBoost: () -> Unit = {},
@@ -167,6 +184,7 @@ fun RecordingsLibraryScreen(
   var selectedFilter by remember { mutableStateOf(RecordingFilter.ALL) }
   var selectedTagFilter by remember { mutableStateOf<String?>(null) }
   var selectedDeviceFilter by remember { mutableStateOf<String?>(null) }
+  var rangeFilterState by remember { mutableStateOf(VaultRangeFilterState()) }
 
   LaunchedEffect(requestedDeviceFilter) {
     if (!requestedDeviceFilter.isNullOrBlank()) {
@@ -209,6 +227,22 @@ fun RecordingsLibraryScreen(
           Toast.makeText(context, "JSON এক্সপোর্ট সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
           Toast.makeText(context, "JSON এক্সপোর্ট ব্যর্থ: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+        }
+      }
+    }
+
+  val exportExcelLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.ms-excel")) { uri ->
+      val content = pendingExportPayload
+      pendingExportPayload = null
+      if (uri != null && content != null) {
+        try {
+          context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(content.toByteArray(StandardCharsets.UTF_8))
+          }
+          Toast.makeText(context, "Excel (.xls) এক্সপোর্ট সংরক্ষিত হয়েছে", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+          Toast.makeText(context, "Excel এক্সপোর্ট ব্যর্থ: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
         }
       }
     }
@@ -280,7 +314,15 @@ fun RecordingsLibraryScreen(
         }
 
       val filtered =
-        remember(allRecordings, searchTokens, selectedFilter, selectedTagFilter, selectedDeviceFilter, deviceLookup) {
+        remember(
+          allRecordings,
+          searchTokens,
+          selectedFilter,
+          selectedTagFilter,
+          selectedDeviceFilter,
+          rangeFilterState,
+          deviceLookup,
+        ) {
           allRecordings.filter { item ->
             val status = UploadStatus.safeValueOf(item.uploadStatus)
             val matchesFilter =
@@ -297,6 +339,7 @@ fun RecordingsLibraryScreen(
                 item.tags.any { it.equals(selectedTagFilter, ignoreCase = true) }
             val matchesDevice =
               selectedDeviceFilter == null || item.deviceId == selectedDeviceFilter
+            val matchesRange = matchesVaultRangeFilter(item, rangeFilterState)
             val resolvedDevName =
               deviceLookup[item.deviceId]?.deviceName?.ifBlank { item.deviceName } ?: item.deviceName
             val phoneDigits = item.phoneNumber.filter { it.isDigit() }
@@ -312,7 +355,7 @@ fun RecordingsLibraryScreen(
                     item.tags.any { it.lowercase().contains(tok) } ||
                     (tokDigits.length >= 2 && phoneDigits.contains(tokDigits))
                 }
-            matchesFilter && matchesTag && matchesDevice && matchesSearch
+            matchesFilter && matchesTag && matchesDevice && matchesRange && matchesSearch
           }
         }
 
@@ -328,6 +371,13 @@ fun RecordingsLibraryScreen(
         remember(allRecordings) {
           HiddenVaultStorage.getHiddenVaultSummary(context)
         }
+
+      val resolveDeviceLabel: (CallRecording) -> String = { rec ->
+        deviceLookup[rec.deviceId]
+          ?.let { dev -> dev.deviceName.ifBlank { dev.deviceModel } }
+          ?.ifBlank { rec.deviceName }
+          ?: rec.deviceName
+      }
 
       LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -362,7 +412,127 @@ fun RecordingsLibraryScreen(
             }
           }
         }
+        if (allRecordings.isNotEmpty()) {
+          item {
+            val hasFilteredSubset = filtered.size in 1 until allRecordings.size
+            Surface(
+              color = SlateCard,
+              shape = MaterialTheme.shapes.medium,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .border(1.dp, EmeraldPrimary.copy(alpha = 0.35f), MaterialTheme.shapes.medium)
+                  .testTag("cloud_vault_export_card"),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = "ক্লাউড ভল্ট কল লগ এক্সপোর্ট",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text =
+                      if (hasFilteredSubset) "মোট ${allRecordings.size} • ফিল্টার ${filtered.size}"
+                      else "মোট ${allRecordings.size}টি কল লগ",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EmeraldBright,
+                  )
+                }
+                Text(
+                  text =
+                    "সিলেক্ট করা ছাড়াই সব কল লগ এক ক্লিকে Microsoft Excel (.xls) অথবা CSV (.csv) ফাইলে সংরক্ষণ করুন।",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Button(
+                    onClick = {
+                      pendingExportPayload = buildRecordingsExcelXml(allRecordings, resolveDeviceLabel)
+                      val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+                      exportExcelLauncher.launch("callsync-all-call-logs-$stamp.xls")
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("export_all_excel_button"),
+                    colors =
+                      ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = MidnightNavy,
+                      ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Download,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("সব কল Excel (.xls)")
+                  }
+                  OutlinedButton(
+                    onClick = {
+                      pendingExportPayload = buildRecordingsCsv(allRecordings, resolveDeviceLabel)
+                      val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+                      exportCsvLauncher.launch("callsync-all-call-logs-$stamp.csv")
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("export_all_csv_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Download,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                      tint = CyanSecondary,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("সব কল CSV (.csv)", color = CyanSecondary)
+                  }
+                  if (hasFilteredSubset) {
+                    OutlinedButton(
+                      onClick = {
+                        pendingExportPayload = buildRecordingsExcelXml(filtered, resolveDeviceLabel)
+                        val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+                        exportExcelLauncher.launch("callsync-filtered-call-logs-$stamp.xls")
+                      },
+                      modifier =
+                        Modifier.minimumInteractiveComponentSize().testTag("export_filtered_excel_button"),
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                      Text("ফিল্টারকৃত Excel (${filtered.size})", color = EmeraldBright)
+                    }
+                    OutlinedButton(
+                      onClick = {
+                        pendingExportPayload = buildRecordingsCsv(filtered, resolveDeviceLabel)
+                        val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+                        exportCsvLauncher.launch("callsync-filtered-call-logs-$stamp.csv")
+                      },
+                      modifier =
+                        Modifier.minimumInteractiveComponentSize().testTag("export_filtered_csv_button"),
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    ) {
+                      Text("ফিল্টারকৃত CSV (${filtered.size})", color = EmeraldBright)
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
         item {
+          val trimmedSearch = searchQuery.trim()
+          val isAlreadySavedSearch =
+            trimmedSearch.isNotEmpty() &&
+              savedSearches.any { it.equals(trimmedSearch, ignoreCase = true) }
           OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -370,14 +540,45 @@ fun RecordingsLibraryScreen(
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
               if (searchQuery.isNotEmpty()) {
-                IconButton(
-                  onClick = { searchQuery = "" },
-                  modifier = Modifier.minimumInteractiveComponentSize().testTag("clear_search_button"),
-                ) {
-                  Icon(Icons.Rounded.Close, contentDescription = "সার্চ মুছুন")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  if (trimmedSearch.isNotEmpty()) {
+                    IconButton(
+                      onClick = {
+                        onSaveSearchQuery(trimmedSearch)
+                        Toast.makeText(
+                          context,
+                          "সার্চ সংরক্ষিত হয়েছে ✓",
+                          Toast.LENGTH_SHORT,
+                        ).show()
+                      },
+                      modifier =
+                        Modifier.minimumInteractiveComponentSize().testTag("save_search_query_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.BookmarkAdd,
+                        contentDescription = "সার্চ সংরক্ষণ করুন",
+                        tint = if (isAlreadySavedSearch) CyanSecondary else EmeraldBright,
+                      )
+                    }
+                  }
+                  IconButton(
+                    onClick = { searchQuery = "" },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("clear_search_button"),
+                  ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "সার্চ মুছুন")
+                  }
                 }
               }
             },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions =
+              KeyboardActions(
+                onSearch = {
+                  if (trimmedSearch.isNotEmpty()) {
+                    onSaveSearchQuery(trimmedSearch)
+                  }
+                }
+              ),
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("recordings_search_input"),
             shape = MaterialTheme.shapes.medium,
@@ -386,6 +587,36 @@ fun RecordingsLibraryScreen(
                 focusedBorderColor = EmeraldPrimary,
                 unfocusedBorderColor = SlateBorder,
               ),
+          )
+        }
+
+        item {
+          val tagCountLookup =
+            remember(tagCounts) {
+              tagCounts.associate { (tag, count) -> tag.lowercase() to count }
+            }
+          val suggestedTags =
+            remember(tagCounts) {
+              (listOf("গুরুত্বপূর্ণ", "ফলো-আপ", "ক্লায়েন্ট", "অর্ডার", "ব্যক্তিগত") +
+                tagCounts.map { it.first })
+                .distinctBy { it.lowercase() }
+            }
+          SavedVaultFiltersBar(
+            savedSearches = savedSearches,
+            savedTags = savedFilterTags,
+            currentSearchQuery = searchQuery,
+            selectedTagFilter = selectedTagFilter,
+            tagCountLookup = tagCountLookup,
+            suggestedTags = suggestedTags,
+            onApplySearchQuery = { query -> searchQuery = query },
+            onRemoveSavedSearch = onRemoveSavedSearch,
+            onClearSavedSearches = onClearSavedSearches,
+            onSelectTagFilter = { tag -> selectedTagFilter = tag },
+            onSaveTag = { tag ->
+              onSaveFilterTag(tag)
+              Toast.makeText(context, "#$tag সংরক্ষিত হয়েছে ✓", Toast.LENGTH_SHORT).show()
+            },
+            onRemoveSavedTag = onRemoveSavedFilterTag,
           )
         }
 
@@ -510,6 +741,15 @@ fun RecordingsLibraryScreen(
           }
         }
 
+        if (allRecordings.isNotEmpty()) {
+          item {
+            VaultRangeFilterBar(
+              state = rangeFilterState,
+              onStateChange = { rangeFilterState = it },
+            )
+          }
+        }
+
         if (filtered.isEmpty()) {
           item {
             Card(
@@ -553,8 +793,9 @@ fun RecordingsLibraryScreen(
                       selectedFilter = RecordingFilter.ALL
                       selectedTagFilter = null
                       selectedDeviceFilter = null
+                      rangeFilterState = VaultRangeFilterState()
                     },
-                    modifier = Modifier.minimumInteractiveComponentSize(),
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("reset_all_filters_button"),
                   ) {
                     Text("সব ফিল্টার মুছুন")
                   }
@@ -563,7 +804,7 @@ fun RecordingsLibraryScreen(
             }
           }
         } else {
-          if (searchQuery.isNotBlank() || selectedFilter != RecordingFilter.ALL || selectedTagFilter != null || selectedDeviceFilter != null) {
+          if (searchQuery.isNotBlank() || selectedFilter != RecordingFilter.ALL || selectedTagFilter != null || selectedDeviceFilter != null || rangeFilterState.hasAnyRangeFilter) {
             item {
               Text(
                 text = "ফলাফল: ${filtered.size}টি রেকর্ডিং",
@@ -678,9 +919,20 @@ fun RecordingsLibraryScreen(
                     }
                     OutlinedButton(
                       onClick = {
-                        pendingExportPayload = buildRecordingsCsv(selectedList)
+                        pendingExportPayload = buildRecordingsExcelXml(selectedList, resolveDeviceLabel)
                         val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
-                        exportCsvLauncher.launch("callsync-recordings-$stamp.csv")
+                        exportExcelLauncher.launch("callsync-selected-logs-$stamp.xls")
+                      },
+                      modifier = Modifier.minimumInteractiveComponentSize().testTag("batch_export_excel_button"),
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                      Text("Excel (.xls)", color = EmeraldBright)
+                    }
+                    OutlinedButton(
+                      onClick = {
+                        pendingExportPayload = buildRecordingsCsv(selectedList, resolveDeviceLabel)
+                        val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
+                        exportCsvLauncher.launch("callsync-selected-logs-$stamp.csv")
                       },
                       modifier = Modifier.minimumInteractiveComponentSize().testTag("batch_export_csv_button"),
                       contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -691,7 +943,7 @@ fun RecordingsLibraryScreen(
                       onClick = {
                         pendingExportPayload = buildRecordingsJson(selectedList)
                         val stamp = SimpleDateFormat("yyyy-MM-dd_HHmm", Locale.US).format(Date())
-                        exportJsonLauncher.launch("callsync-recordings-$stamp.json")
+                        exportJsonLauncher.launch("callsync-selected-logs-$stamp.json")
                       },
                       modifier = Modifier.minimumInteractiveComponentSize().testTag("batch_export_json_button"),
                       contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -1735,7 +1987,22 @@ private fun highlightSearchMatches(
   }
 }
 
-private fun buildRecordingsCsv(recordings: List<CallRecording>): String {
+private fun formatExportDuration(seconds: Long): String {
+  val total = seconds.coerceAtLeast(0L)
+  val hrs = total / 3600L
+  val mins = (total % 3600L) / 60L
+  val secs = total % 60L
+  return if (hrs > 0L) {
+    String.format(Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+  } else {
+    String.format(Locale.US, "%02d:%02d", mins, secs)
+  }
+}
+
+private fun buildRecordingsCsv(
+  recordings: List<CallRecording>,
+  resolveDeviceLabel: (CallRecording) -> String = { it.deviceName },
+): String {
   fun esc(v: String): String {
     return if (v.contains(',') || v.contains('"') || v.contains('\n') || v.contains('\r')) {
       "\"${v.replace("\"", "\"\"")}\""
@@ -1743,42 +2010,250 @@ private fun buildRecordingsCsv(recordings: List<CallRecording>): String {
       v
     }
   }
-  val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+  val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+    timeZone = TimeZone.getTimeZone("UTC")
+  }
+  val localFmt = SimpleDateFormat("yyyy-MM-dd hh:mm a", Locale.US)
   val header =
     listOf(
       "id",
+      "dateTimeLocal",
       "phoneNumber",
       "contactName",
       "callDirection",
+      "deviceId",
+      "deviceName",
       "durationSeconds",
+      "durationFormatted",
       "fileSizeBytes",
       "fileName",
       "notes",
       "tags",
       "uploadStatus",
+      "audioAvailable",
       "audioUrl",
+      "audioChunkCount",
+      "audioMimeType",
+      "webhookEndpoint",
+      "httpResponseCode",
       "createdAt",
+      "updatedAt",
     ).joinToString(",")
   val rows =
     recordings.map { rec ->
-      val createdIso = rec.createdAt?.toDate()?.let { isoFmt.format(it) } ?: ""
+      val createdDate = rec.createdAt?.toDate()
+      val updatedDate = rec.updatedAt?.toDate()
+      val createdIso = createdDate?.let { isoFmt.format(it) } ?: ""
+      val updatedIso = updatedDate?.let { isoFmt.format(it) } ?: ""
+      val dateTimeLocal = createdDate?.let { localFmt.format(it) } ?: ""
+      val hasAudio = rec.audioUrl.isNotBlank() || rec.audioChunkCount > 0L
       listOf(
           rec.id,
+          dateTimeLocal,
           rec.phoneNumber,
           rec.contactName,
           rec.callDirection,
-          rec.durationSeconds.toString(),
-          rec.fileSizeBytes.toString(),
+          rec.deviceId,
+          resolveDeviceLabel(rec),
+          rec.durationSeconds.coerceAtLeast(0L).toString(),
+          formatExportDuration(rec.durationSeconds),
+          rec.fileSizeBytes.coerceAtLeast(0L).toString(),
           rec.fileName,
           rec.notes,
           rec.tags.joinToString("; "),
           rec.uploadStatus,
+          if (hasAudio) "Yes" else "No",
           rec.audioUrl,
+          rec.audioChunkCount.coerceAtLeast(0L).toString(),
+          rec.audioMimeType,
+          rec.webhookEndpoint,
+          rec.httpResponseCode.coerceAtLeast(0L).toString(),
           createdIso,
+          updatedIso,
         )
         .joinToString(",") { esc(it) }
     }
   return "\uFEFF" + (listOf(header) + rows).joinToString("\r\n")
+}
+
+private fun buildRecordingsExcelXml(
+  recordings: List<CallRecording>,
+  resolveDeviceLabel: (CallRecording) -> String = { it.deviceName },
+): String {
+  fun escXml(value: String): String {
+    val sb = StringBuilder(value.length)
+    for (ch in value) {
+      val code = ch.code
+      if (code in 0x00..0x08 || code == 0x0B || code == 0x0C || code in 0x0E..0x1F) continue
+      when (ch) {
+        '&' -> sb.append("&amp;")
+        '<' -> sb.append("&lt;")
+        '>' -> sb.append("&gt;")
+        '"' -> sb.append("&quot;")
+        '\'' -> sb.append("&apos;")
+        else -> sb.append(ch)
+      }
+    }
+    return sb.toString()
+  }
+
+  val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+    timeZone = TimeZone.getTimeZone("UTC")
+  }
+  val localFmt = SimpleDateFormat("yyyy-MM-dd hh:mm a", Locale.US)
+
+  val colWidths =
+    listOf(
+      145, 145, 120, 92, 76, 88, 135, 96, 140, 200, 165, 92, 82, 190, 150, 145,
+    )
+  val headers =
+    listOf(
+      "Date & Time",
+      "Contact Name",
+      "Phone Number",
+      "Direction",
+      "Duration",
+      "Duration (Sec)",
+      "Device",
+      "Upload Status",
+      "Tags",
+      "Notes",
+      "File Name",
+      "Size (Bytes)",
+      "Audio Ready",
+      "Audio URL",
+      "Created At (ISO)",
+      "Recording ID",
+    )
+
+  val colDefsXml = colWidths.joinToString("\n") { "      <Column ss:AutoFitWidth=\"0\" ss:Width=\"$it\"/>" }
+  val headerCellsXml =
+    headers.joinToString("\n") {
+      "        <Cell ss:StyleID=\"Header\"><Data ss:Type=\"String\">${escXml(it)}</Data></Cell>"
+    }
+
+  fun textCell(v: String): String =
+    "        <Cell ss:StyleID=\"TextCell\"><Data ss:Type=\"String\">${escXml(v)}</Data></Cell>"
+
+  fun numCell(v: Long): String =
+    "        <Cell ss:StyleID=\"NumCell\"><Data ss:Type=\"Number\">${v.coerceAtLeast(0L)}</Data></Cell>"
+
+  val dataRowsXml =
+    recordings.joinToString("\n") { rec ->
+      val createdDate = rec.createdAt?.toDate()
+      val dateTimeLocal = createdDate?.let { localFmt.format(it) } ?: ""
+      val createdIso = createdDate?.let { isoFmt.format(it) } ?: ""
+      val durSec = rec.durationSeconds.coerceAtLeast(0L)
+      val hasAudio = rec.audioUrl.isNotBlank() || rec.audioChunkCount > 0L
+      val cells =
+        listOf(
+          textCell(dateTimeLocal),
+          textCell(rec.contactName),
+          textCell(rec.phoneNumber),
+          textCell(rec.callDirection),
+          textCell(formatExportDuration(durSec)),
+          numCell(durSec),
+          textCell(resolveDeviceLabel(rec)),
+          textCell(rec.uploadStatus),
+          textCell(rec.tags.joinToString("; ")),
+          textCell(rec.notes),
+          textCell(rec.fileName.ifBlank { "recording.m4a" }),
+          numCell(rec.fileSizeBytes.coerceAtLeast(0L)),
+          textCell(if (hasAudio) "Yes" else "No"),
+          textCell(rec.audioUrl),
+          textCell(createdIso),
+          textCell(rec.id),
+        ).joinToString("\n")
+      "      <Row ss:Height=\"22\">\n$cells\n      </Row>"
+    }
+
+  val incomingCount = recordings.count { it.callDirection == CallDirection.INCOMING.name }.toLong()
+  val outgoingCount = recordings.count { it.callDirection == CallDirection.OUTGOING.name }.toLong()
+  val manualCount = recordings.count { it.callDirection == CallDirection.MANUAL.name }.toLong()
+  val totalSec = recordings.sumOf { it.durationSeconds.coerceAtLeast(0L) }
+  val uploadedCount = recordings.count { it.uploadStatus == UploadStatus.UPLOADED.name }.toLong()
+  val audioReadyCount = recordings.count { it.audioUrl.isNotBlank() || it.audioChunkCount > 0L }.toLong()
+
+  fun summaryTextRow(label: String, valStr: String): String =
+    "      <Row ss:Height=\"22\">\n" +
+      "        <Cell ss:StyleID=\"SummaryLabel\"><Data ss:Type=\"String\">${escXml(label)}</Data></Cell>\n" +
+      "        <Cell ss:StyleID=\"TextCell\"><Data ss:Type=\"String\">${escXml(valStr)}</Data></Cell>\n" +
+      "      </Row>"
+
+  fun summaryNumRow(label: String, numVal: Long): String =
+    "      <Row ss:Height=\"22\">\n" +
+      "        <Cell ss:StyleID=\"SummaryLabel\"><Data ss:Type=\"String\">${escXml(label)}</Data></Cell>\n" +
+      "        <Cell ss:StyleID=\"NumCell\"><Data ss:Type=\"Number\">$numVal</Data></Cell>\n" +
+      "      </Row>"
+
+  val summaryRowsXml =
+    listOf(
+      summaryTextRow("Exported At (ISO)", isoFmt.format(Date())),
+      summaryNumRow("Total Call Logs", recordings.size.toLong()),
+      summaryNumRow("Incoming Calls", incomingCount),
+      summaryNumRow("Outgoing Calls", outgoingCount),
+      summaryNumRow("Manual Recordings", manualCount),
+      summaryTextRow("Total Duration", formatExportDuration(totalSec)),
+      summaryNumRow("Total Duration (Seconds)", totalSec),
+      summaryNumRow("Uploaded to Website", uploadedCount),
+      summaryNumRow("Playable Audio Ready", audioReadyCount),
+    ).joinToString("\n")
+
+  return "\uFEFF" +
+    """<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+  xmlns:o="urn:schemas-microsoft-com:office:office"
+  xmlns:x="urn:schemas-microsoft-com:office:excel"
+  xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+  <Styles>
+    <Style ss:ID="Default" ss:Name="Normal">
+      <Alignment ss:Vertical="Center"/>
+      <Font ss:FontName="Calibri" ss:Size="11" ss:Color="#0F172A"/>
+    </Style>
+    <Style ss:ID="Header">
+      <Alignment ss:Horizontal="Left" ss:Vertical="Center"/>
+      <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#FFFFFF"/>
+      <Interior ss:Color="#0F766E" ss:Pattern="Solid"/>
+      <Borders>
+        <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="2" ss:Color="#0B1622"/>
+      </Borders>
+    </Style>
+    <Style ss:ID="TextCell">
+      <Alignment ss:Vertical="Center" ss:WrapText="1"/>
+      <NumberFormat ss:Format="@"/>
+    </Style>
+    <Style ss:ID="NumCell">
+      <Alignment ss:Horizontal="Right" ss:Vertical="Center"/>
+      <NumberFormat ss:Format="0"/>
+    </Style>
+    <Style ss:ID="SummaryLabel">
+      <Alignment ss:Vertical="Center"/>
+      <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#0F172A"/>
+      <Interior ss:Color="#E2E8F0" ss:Pattern="Solid"/>
+    </Style>
+  </Styles>
+  <Worksheet ss:Name="Call Logs">
+    <Table>
+$colDefsXml
+      <Row ss:Height="26">
+$headerCellsXml
+      </Row>
+$dataRowsXml
+    </Table>
+  </Worksheet>
+  <Worksheet ss:Name="Summary">
+    <Table>
+      <Column ss:AutoFitWidth="0" ss:Width="180"/>
+      <Column ss:AutoFitWidth="0" ss:Width="220"/>
+      <Row ss:Height="26">
+        <Cell ss:StyleID="Header"><Data ss:Type="String">Metric</Data></Cell>
+        <Cell ss:StyleID="Header"><Data ss:Type="String">Value</Data></Cell>
+      </Row>
+$summaryRowsXml
+    </Table>
+  </Worksheet>
+</Workbook>"""
 }
 
 private fun buildRecordingsJson(recordings: List<CallRecording>): String {

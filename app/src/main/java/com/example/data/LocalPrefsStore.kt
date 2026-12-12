@@ -8,6 +8,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
+import org.json.JSONArray
 
 class LocalPrefsStore(context: Context) {
   private val appCtx = context.applicationContext
@@ -156,6 +157,89 @@ class LocalPrefsStore(context: Context) {
     get() = prefs.getLong(KEY_LAST_REMOTE_SYNC_NONCE, 0L)
     set(value) = prefs.edit().putLong(KEY_LAST_REMOTE_SYNC_NONCE, value).apply()
 
+  var notifyOnWebsiteSync: Boolean
+    get() = prefs.getBoolean(KEY_NOTIFY_WEBSITE_SYNC, true)
+    set(value) = prefs.edit().putBoolean(KEY_NOTIFY_WEBSITE_SYNC, value).apply()
+
+  fun getSavedSearches(userId: String): List<String> {
+    if (userId.isBlank()) return emptyList()
+    return decodeStringList(prefs.getString("${KEY_SAVED_SEARCHES_PREFIX}$userId", null), maxLen = 80, maxCount = 15)
+  }
+
+  fun setSavedSearches(userId: String, searches: List<String>) {
+    if (userId.isBlank()) return
+    val sanitized = sanitizeStringList(searches, maxLen = 80, maxCount = 15)
+    prefs.edit().putString("${KEY_SAVED_SEARCHES_PREFIX}$userId", encodeStringList(sanitized)).apply()
+  }
+
+  fun getSavedFilterTags(userId: String): List<String> {
+    if (userId.isBlank()) return emptyList()
+    return decodeStringList(prefs.getString("${KEY_SAVED_TAGS_PREFIX}$userId", null), maxLen = 32, maxCount = 20)
+  }
+
+  fun setSavedFilterTags(userId: String, tags: List<String>) {
+    if (userId.isBlank()) return
+    val sanitized =
+      sanitizeStringList(tags.map { it.trim().removePrefix("#").trim() }, maxLen = 32, maxCount = 20)
+    prefs.edit().putString("${KEY_SAVED_TAGS_PREFIX}$userId", encodeStringList(sanitized)).apply()
+  }
+
+  private fun decodeStringList(rawJson: String?, maxLen: Int, maxCount: Int): List<String> {
+    if (rawJson.isNullOrBlank()) return emptyList()
+    return try {
+      val arr = JSONArray(rawJson)
+      val items = buildList {
+        for (i in 0 until arr.length()) {
+          val v = arr.optString(i, "")
+          if (v.isNotBlank()) add(v)
+        }
+      }
+      sanitizeStringList(items, maxLen, maxCount)
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  private fun encodeStringList(items: List<String>): String {
+    val arr = JSONArray()
+    items.forEach { arr.put(it) }
+    return arr.toString()
+  }
+
+  private fun sanitizeStringList(items: List<String>, maxLen: Int, maxCount: Int): List<String> {
+    val seen = HashSet<String>()
+    val out = ArrayList<String>()
+    for (raw in items) {
+      val clean = raw.trim().take(maxLen)
+      if (clean.isNotEmpty() && seen.add(clean.lowercase())) {
+        out.add(clean)
+        if (out.size >= maxCount) break
+      }
+    }
+    return out
+  }
+
+  fun hasNotifiedRecordingId(recordingId: String): Boolean {
+    if (recordingId.isBlank()) return false
+    return loadNotifiedRecordingSet().contains(recordingId.trim())
+  }
+
+  fun markRecordingIdNotified(recordingId: String) {
+    val clean = recordingId.trim()
+    if (clean.isEmpty()) return
+    synchronized(notifiedLock) {
+      val ordered = LinkedHashSet(loadNotifiedRecordingSet())
+      if (!ordered.add(clean)) return
+      val trimmed =
+        if (ordered.size > MAX_NOTIFIED_RECORDINGS) {
+          ordered.toList().takeLast(MAX_NOTIFIED_RECORDINGS)
+        } else {
+          ordered.toList()
+        }
+      saveNotifiedRecordingSet(trimmed)
+    }
+  }
+
   fun isDeviceFileImported(signatureKey: String): Boolean {
     return loadImportedSignatureSet().contains(signatureKey)
   }
@@ -211,6 +295,39 @@ class LocalPrefsStore(context: Context) {
         tmpFile.delete()
       }
       cachedSignatures = LinkedHashSet(list)
+    } catch (_: Exception) {}
+  }
+
+  private fun loadNotifiedRecordingSet(): Set<String> {
+    synchronized(notifiedLock) {
+      cachedNotifiedIds?.let { return it }
+      val file = File(appCtx.filesDir, NOTIFIED_RECS_FILE)
+      val lines =
+        if (file.exists()) {
+          try {
+            file.readLines(StandardCharsets.UTF_8).filter { it.isNotBlank() }
+          } catch (_: Exception) {
+            emptyList()
+          }
+        } else {
+          emptyList()
+        }
+      val set = LinkedHashSet(lines)
+      cachedNotifiedIds = set
+      return set
+    }
+  }
+
+  private fun saveNotifiedRecordingSet(list: List<String>) {
+    try {
+      val file = File(appCtx.filesDir, NOTIFIED_RECS_FILE)
+      val tmpFile = File(appCtx.filesDir, "$NOTIFIED_RECS_FILE.tmp")
+      tmpFile.writeText(list.joinToString("\n"), StandardCharsets.UTF_8)
+      if (!tmpFile.renameTo(file)) {
+        file.writeText(list.joinToString("\n"), StandardCharsets.UTF_8)
+        tmpFile.delete()
+      }
+      cachedNotifiedIds = LinkedHashSet(list)
     } catch (_: Exception) {}
   }
 
@@ -296,9 +413,16 @@ class LocalPrefsStore(context: Context) {
     private const val KEY_PREFER_DEVICE_RECORDER = "callsync_prefer_device_recorder"
     private const val KEY_IMPORTED_DEVICE_FILE_KEYS = "callsync_imported_device_file_keys"
     private const val KEY_LAST_REMOTE_SYNC_NONCE = "callsync_last_remote_sync_nonce"
+    private const val KEY_NOTIFY_WEBSITE_SYNC = "callsync_notify_website_sync"
+    private const val KEY_SAVED_SEARCHES_PREFIX = "callsync_saved_searches_"
+    private const val KEY_SAVED_TAGS_PREFIX = "callsync_saved_tags_"
     private const val IMPORTED_SIGS_FILE = ".callsync_imported_sigs.txt"
+    private const val NOTIFIED_RECS_FILE = ".callsync_notified_recs.txt"
     private const val MAX_IMPORTED_SIGNATURES = 5000
+    private const val MAX_NOTIFIED_RECORDINGS = 1500
     private val signatureLock = Any()
+    private val notifiedLock = Any()
     @Volatile private var cachedSignatures: Set<String>? = null
+    @Volatile private var cachedNotifiedIds: Set<String>? = null
   }
 }

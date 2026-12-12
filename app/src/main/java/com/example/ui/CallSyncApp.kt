@@ -92,6 +92,7 @@ import com.example.recording.CallMonitorService
 import com.example.recording.CallSyncCallAccessibilityService
 import com.example.recording.DeviceCallFolderImporter
 import com.example.recording.OemPermissionHelper
+import com.example.recording.SyncNotificationHelper
 import com.example.shizuku.ShizukuManager
 import com.example.shizuku.ShizukuUiState
 import com.example.ui.auth.signOutUser
@@ -141,6 +142,7 @@ private enum class AppDestination(
 @Composable
 fun AuthenticatedCallSyncShell(
   currentUser: FirebaseUser,
+  openRecordingsNonce: Int = 0,
   onLockNow: () -> Unit = {},
 ) {
   val context = LocalContext.current
@@ -180,6 +182,7 @@ fun AuthenticatedCallSyncShell(
   val liveState by vm.liveRecorderState.collectAsStateWithLifecycle()
   val playbackState by vm.playbackState.collectAsStateWithLifecycle()
   val autoSpeakerDuringCall by vm.autoSpeakerDuringCall.collectAsStateWithLifecycle()
+  val notifyOnWebsiteSync by vm.notifyOnWebsiteSync.collectAsStateWithLifecycle()
   val actionMessage by vm.actionMessage.collectAsStateWithLifecycle()
   val uploadingIds by vm.uploadingIds.collectAsStateWithLifecycle()
   val isTestingWebhook by vm.isTestingWebhook.collectAsStateWithLifecycle()
@@ -187,6 +190,8 @@ fun AuthenticatedCallSyncShell(
   val githubRepoSlug by vm.githubRepoSlug.collectAsStateWithLifecycle()
   val updateCheckState by vm.updateCheckState.collectAsStateWithLifecycle()
   val deviceFolderState by vm.deviceFolderState.collectAsStateWithLifecycle()
+  val savedSearches by vm.savedSearches.collectAsStateWithLifecycle()
+  val savedFilterTags by vm.savedFilterTags.collectAsStateWithLifecycle()
 
   val requiredPermissions =
     remember {
@@ -208,6 +213,9 @@ fun AuthenticatedCallSyncShell(
         PackageManager.PERMISSION_GRANTED
 
   var callMonitorReady by remember { mutableStateOf(hasCoreCallPermissions()) }
+  var hasNotificationPermission by remember {
+    mutableStateOf(SyncNotificationHelper.hasNotificationPermission(context))
+  }
   var permissionsGranted by remember {
     mutableStateOf(
       requiredPermissions.all {
@@ -221,12 +229,24 @@ fun AuthenticatedCallSyncShell(
       contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
       callMonitorReady = hasCoreCallPermissions()
+      hasNotificationPermission = SyncNotificationHelper.hasNotificationPermission(context)
       permissionsGranted =
         requiredPermissions.all {
           ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
         }
       if (!permissionsGranted && result.isNotEmpty()) {
         // User denied one or more permissions; UI banner stays visible for retry
+      }
+    }
+
+  val singleNotificationPermLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+      hasNotificationPermission = granted || SyncNotificationHelper.hasNotificationPermission(context)
+      if (hasNotificationPermission) {
+        SyncNotificationHelper.ensureSyncChannel(context)
+        CallMonitorService.start(context)
       }
     }
 
@@ -333,6 +353,7 @@ fun AuthenticatedCallSyncShell(
       hasCallScreeningRole = roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
     }
     callMonitorReady = hasCoreCallPermissions()
+    hasNotificationPermission = SyncNotificationHelper.hasNotificationPermission(context)
     permissionsGranted =
       requiredPermissions.all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
@@ -358,11 +379,14 @@ fun AuthenticatedCallSyncShell(
     deviceFolderState.isConnected,
     deviceFolderState.autoImport,
     deviceFolderState.pendingBackupCount,
+    notifyOnWebsiteSync,
+    hasNotificationPermission,
   ) {
     val shouldRunCallMonitor = callMonitorReady && autoRecordEnabled
     val shouldRunFolderMonitor = deviceFolderState.isConnected && deviceFolderState.autoImport
     val hasPendingBackups = deviceFolderState.pendingBackupCount > 0
-    if (shouldRunCallMonitor || shouldRunFolderMonitor || hasPendingBackups) {
+    val shouldRunSyncNotifications = notifyOnWebsiteSync && hasNotificationPermission
+    if (shouldRunCallMonitor || shouldRunFolderMonitor || hasPendingBackups || shouldRunSyncNotifications) {
       CallMonitorService.start(context)
     } else {
       CallMonitorService.stop(context)
@@ -404,6 +428,12 @@ fun AuthenticatedCallSyncShell(
       popUpTo(navController.graph.findStartDestination().id) { saveState = true }
       launchSingleTop = true
       restoreState = true
+    }
+  }
+
+  LaunchedEffect(openRecordingsNonce) {
+    if (openRecordingsNonce > 0) {
+      navigateToTab(AppDestination.RECORDINGS)
     }
   }
 
@@ -648,6 +678,13 @@ fun AuthenticatedCallSyncShell(
                 currentDeviceId = vm.currentDeviceId,
                 requestedDeviceFilter = requestedDeviceFilter,
                 onConsumeRequestedDeviceFilter = { requestedDeviceFilter = null },
+                savedSearches = savedSearches,
+                savedFilterTags = savedFilterTags,
+                onSaveSearchQuery = { vm.saveSearchQuery(it) },
+                onRemoveSavedSearch = { vm.removeSavedSearch(it) },
+                onClearSavedSearches = { vm.clearSavedSearches() },
+                onSaveFilterTag = { vm.saveFilterTag(it) },
+                onRemoveSavedFilterTag = { vm.removeSavedFilterTag(it) },
                 onTogglePlay = { vm.togglePlay(it) },
                 onSeekAudio = { vm.seekAudio(it) },
                 onToggleSpeechBoost = { vm.toggleSpeechBoost() },
@@ -683,6 +720,18 @@ fun AuthenticatedCallSyncShell(
                 updateCheckState = updateCheckState,
                 onCheckGitHubUpdate = { repo -> vm.checkGitHubUpdate(repo) },
                 onOpenReleaseUrl = { url -> vm.openGitHubReleaseInBrowser(context, url) },
+                notifyOnWebsiteSync = notifyOnWebsiteSync,
+                hasNotificationPermission = hasNotificationPermission,
+                onToggleNotifyOnWebsiteSync = { vm.toggleNotifyOnWebsiteSync(it) },
+                onRequestNotificationPermission = {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    AppLockController.suppressNextBackgroundLock()
+                    singleNotificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                  }
+                },
+                onSendTestNotification = { vm.sendTestSyncNotification() },
+                connectedDeviceCount = devicesList.size,
+                onSendBatchTestNotification = { vm.sendTestBatchSyncNotification() },
               )
             }
           }

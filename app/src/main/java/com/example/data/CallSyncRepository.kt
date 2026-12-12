@@ -235,6 +235,67 @@ class CallSyncRepository(
     }
   }
 
+  suspend fun saveVaultFilterPreferences(
+    userId: String,
+    savedSearches: List<String>? = null,
+    savedTags: List<String>? = null,
+  ): Result<Unit> {
+    val docPath = "users/$userId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user write blocked" }
+      val cleanSearches =
+        savedSearches?.let { list ->
+          val seen = HashSet<String>()
+          list.mapNotNull { raw ->
+            val v = raw.trim().take(80)
+            if (v.isNotEmpty() && seen.add(v.lowercase())) v else null
+          }.take(15)
+        }
+      val cleanTags =
+        savedTags?.let { list ->
+          val seen = HashSet<String>()
+          list.mapNotNull { raw ->
+            val v = raw.trim().removePrefix("#").trim().take(32)
+            if (v.isNotEmpty() && seen.add(v.lowercase())) v else null
+          }.take(20)
+        }
+      if (cleanSearches == null && cleanTags == null) return Result.success(Unit)
+
+      val docRef = db.collection("users").document(userId)
+      val snap = docRef.get().await()
+      if (!snap.exists()) {
+        val payload =
+          mutableMapOf<String, Any>(
+            "userId" to uid,
+            "email" to (auth.currentUser?.email ?: "").take(150),
+            "displayName" to (auth.currentUser?.displayName ?: "").take(100),
+            "webhookUrl" to "https://callsync-ten.vercel.app/api/call-recordings",
+            "webhookAuthToken" to "",
+            "autoRecordCalls" to true,
+            "autoUploadToWebsite" to true,
+            "audioQuality" to AudioQuality.HIGH.name,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        if (cleanSearches != null) payload["savedSearches"] = cleanSearches
+        if (cleanTags != null) payload["savedTags"] = cleanTags
+        docRef.set(payload).await()
+      } else {
+        val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+        if (cleanSearches != null) updates["savedSearches"] = cleanSearches
+        if (cleanTags != null) updates["savedTags"] = cleanTags
+        docRef.update(updates).await()
+      }
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
   fun observeRecordings(userId: String): Flow<List<CallRecording>> = flow {
     val uid = requireUserId()
     check(uid == userId) { "Signed-in user mismatch" }
@@ -960,6 +1021,78 @@ class CallSyncRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.DELETE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun getActiveDeviceCount(userId: String): Int {
+    return try {
+      val uid = auth.currentUser?.uid ?: return 0
+      if (uid != userId) return 0
+      db.collection("users").document(userId).collection("devices").get().await().size()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      0
+    }
+  }
+
+  suspend fun createSyncBatchNotification(
+    userId: String,
+    batchId: String,
+    sourceDeviceId: String,
+    sourceDeviceName: String,
+    recordingIds: List<String>,
+    recordingCount: Long,
+    totalDurationSeconds: Long,
+    latestCallerLabel: String,
+    viaWebhook: Boolean,
+    targetDeviceCount: Long = 0L,
+    isTest: Boolean = false,
+  ): Result<Unit> {
+    val safeBatchId =
+      batchId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128).ifBlank {
+        "batch_${System.currentTimeMillis()}"
+      }
+    val docPath = "users/$userId/sync_batches/$safeBatchId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user write blocked" }
+      val cleanIds =
+        recordingIds.map { it.trim().take(128) }.filter { it.isNotBlank() }.distinct().take(100)
+      if (cleanIds.isEmpty()) return Result.success(Unit)
+
+      val safeSourceDeviceId =
+        sourceDeviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128).ifBlank {
+          "android_device"
+        }
+      val safeCount = recordingCount.coerceIn(cleanIds.size.toLong(), 1000L)
+      val payload =
+        mapOf(
+          "userId" to uid,
+          "batchId" to safeBatchId,
+          "sourceDeviceId" to safeSourceDeviceId,
+          "sourceDeviceName" to sourceDeviceName.trim().take(80),
+          "recordingIds" to cleanIds,
+          "recordingCount" to safeCount,
+          "totalDurationSeconds" to totalDurationSeconds.coerceIn(0L, 8_640_000L),
+          "latestCallerLabel" to latestCallerLabel.trim().take(120),
+          "viaWebhook" to viaWebhook,
+          "targetDeviceCount" to targetDeviceCount.coerceIn(0L, 1000L),
+          "isTest" to isTest,
+          "createdAt" to FieldValue.serverTimestamp(),
+        )
+      db.collection("users")
+        .document(userId)
+        .collection("sync_batches")
+        .document(safeBatchId)
+        .set(payload)
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, docPath)
       Result.failure(e)
     }
   }

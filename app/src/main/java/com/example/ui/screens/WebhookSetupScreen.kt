@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Send
@@ -108,6 +109,13 @@ fun WebhookSetupScreen(
   updateCheckState: GitHubUpdateUiState = GitHubUpdateUiState.Idle,
   onCheckGitHubUpdate: (repoInput: String) -> Unit = {},
   onOpenReleaseUrl: (url: String) -> Unit = {},
+  notifyOnWebsiteSync: Boolean = true,
+  hasNotificationPermission: Boolean = true,
+  onToggleNotifyOnWebsiteSync: (Boolean) -> Unit = {},
+  onRequestNotificationPermission: () -> Unit = {},
+  onSendTestNotification: () -> Unit = {},
+  connectedDeviceCount: Int = 0,
+  onSendBatchTestNotification: () -> Unit = {},
 ) {
   val clipboardManager = LocalClipboardManager.current
   var webhookUrl by remember { mutableStateOf("") }
@@ -328,6 +336,152 @@ fun WebhookSetupScreen(
               Spacer(modifier = Modifier.width(6.dp))
               Text("সংরক্ষণ করুন", fontWeight = FontWeight.Bold)
             }
+          }
+        }
+      }
+    }
+
+    // 1.5 Website Sync & Background Notification Settings Card
+    item {
+      Card(
+        modifier =
+          Modifier.fillMaxWidth()
+            .border(
+              1.dp,
+              if (notifyOnWebsiteSync && hasNotificationPermission) EmeraldPrimary.copy(alpha = 0.45f)
+              else AmberWarning.copy(alpha = 0.5f),
+              MaterialTheme.shapes.large,
+            )
+            .testTag("website_sync_notifications_card"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = SlateCard),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.NotificationsActive,
+                contentDescription = null,
+                tint = if (notifyOnWebsiteSync && hasNotificationPermission) EmeraldBright else AmberWarning,
+              )
+              Column {
+                Text("ওয়েবসাইট সিঙ্ক নোটিফিকেশন", style = MaterialTheme.typography.titleMedium)
+                Text(
+                  "অ্যাপ বন্ধ থাকলেও রেকর্ড ওয়েবসাইটে পৌঁছালে নোটিফিকেশন আসবে",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Surface(
+              color =
+                when {
+                  !hasNotificationPermission -> AmberContainer
+                  notifyOnWebsiteSync -> EmeraldContainer
+                  else -> MidnightNavy
+                },
+              shape = RoundedCornerShape(50),
+            ) {
+              Text(
+                text =
+                  when {
+                    !hasNotificationPermission -> "অনুমতি প্রয়োজন"
+                    notifyOnWebsiteSync -> "সক্রিয় ✓"
+                    else -> "বন্ধ"
+                  },
+                style = MaterialTheme.typography.labelSmall,
+                color =
+                  when {
+                    !hasNotificationPermission -> AmberWarning
+                    notifyOnWebsiteSync -> EmeraldBright
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+              )
+            }
+          }
+
+          SettingToggleRow(
+            title = "রেকর্ড ওয়েবসাইটে পৌঁছালেই নোটিফিকেশন",
+            subtitle =
+              if (connectedDeviceCount > 0) {
+                "ব্যাকগ্রাউন্ডে বা একসাথে একাধিক রেকর্ড সিঙ্ক হলে ক্লাউড ভল্টের ${connectedDeviceCount}টি সংযুক্ত ডিভাইস ও ব্রাউজারে ব্যাচ অ্যালার্ট যাবে"
+              } else {
+                "ব্যাকগ্রাউন্ড বা অফলাইন ব্যাকআপ আপলোড শেষ হলে সব সংযুক্ত ডিভাইসে কলের তথ্যসহ ব্যাচ অ্যালার্ট দেখাবে"
+              },
+            checked = notifyOnWebsiteSync,
+            onCheckedChange = onToggleNotifyOnWebsiteSync,
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            if (!hasNotificationPermission) {
+              Button(
+                onClick = onRequestNotificationPermission,
+                modifier =
+                  Modifier.weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("grant_notif_permission_button"),
+                shape = RoundedCornerShape(12.dp),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = EmeraldPrimary,
+                    contentColor = MidnightNavy,
+                  ),
+              ) {
+                Text("অনুমতি চালু করুন", fontWeight = FontWeight.Bold)
+              }
+            }
+            OutlinedButton(
+              onClick = onSendTestNotification,
+              modifier =
+                Modifier.weight(1f)
+                  .minimumInteractiveComponentSize()
+                  .testTag("test_sync_notification_button"),
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Text("টেস্ট নোটিফিকেশন", color = CyanSecondary)
+            }
+          }
+
+          OutlinedButton(
+            onClick = onSendBatchTestNotification,
+            modifier =
+              Modifier.fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("test_batch_sync_notification_button"),
+            shape = RoundedCornerShape(12.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.NotificationsActive,
+              contentDescription = null,
+              tint = EmeraldBright,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text =
+                if (connectedDeviceCount > 0) {
+                  "সব ডিভাইসে ব্যাচ পুশ টেস্ট (${connectedDeviceCount}টি ডিভাইস)"
+                } else {
+                  "সব সংযুক্ত ডিভাইসে ব্যাচ পুশ টেস্ট"
+                },
+              color = EmeraldBright,
+              fontWeight = FontWeight.SemiBold,
+            )
           }
         }
       }

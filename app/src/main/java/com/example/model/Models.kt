@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class CallDirection(val labelBn: String) {
@@ -64,6 +65,8 @@ data class UserConfig(
   val remoteSyncNonce: Long = 0L,
   val remoteSyncFolderLabel: String = "",
   val remoteSyncStatus: String = "",
+  val savedSearches: List<String> = emptyList(),
+  val savedTags: List<String> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -129,5 +132,23 @@ data class WebhookLog(
   val success: Boolean = false,
   val responseMessage: String = "",
   val durationMs: Long = 0L,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SyncBatchNotification(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val batchId: String = "",
+  val sourceDeviceId: String = "",
+  val sourceDeviceName: String = "",
+  val recordingIds: List<String> = emptyList(),
+  val recordingCount: Long = 0L,
+  val totalDurationSeconds: Long = 0L,
+  val latestCallerLabel: String = "",
+  val viaWebhook: Boolean = false,
+  val targetDeviceCount: Long = 0L,
+  @get:PropertyName("isTest") @PropertyName("isTest") val isTest: Boolean = false,
   @ServerTimestamp val createdAt: Timestamp? = null,
 )

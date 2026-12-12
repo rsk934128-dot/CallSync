@@ -1,3 +1,5 @@
+const { getVapidConfig } = require("./_webpush");
+
 module.exports = async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
@@ -10,6 +12,7 @@ module.exports = async function handler(req, res) {
     service: "CallSync Studio Web & Webhook Gateway",
     endpoint: "/api/call-recordings",
     blobStorageConfigured: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
+    webPushConfigured: getVapidConfig().configured,
     authTokenRequired: Boolean(process.env.WEBHOOK_SECRET),
     timestamp: new Date().toISOString(),
   });

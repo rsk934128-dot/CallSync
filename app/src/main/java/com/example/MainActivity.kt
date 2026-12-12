@@ -20,6 +20,7 @@ import com.example.data.AppCheckInitializer
 import com.example.data.LocalPrefsStore
 import com.example.model.CallDirection
 import com.example.recording.CallRecorderService
+import com.example.recording.SyncNotificationHelper
 import com.example.ui.AuthenticatedCallSyncShell
 import com.example.ui.auth.AuthScreen
 import com.example.ui.security.AppLockController
@@ -30,6 +31,8 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 
 class MainActivity : ComponentActivity() {
+  private var openRecordingsNonce by mutableStateOf(0)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     AppCheckInitializer.configureAppCheck(this, intent)
@@ -37,7 +40,7 @@ class MainActivity : ComponentActivity() {
     handleAutoStartIntent(intent)
     setContent {
       CallSyncTheme {
-        AppRoot()
+        AppRoot(openRecordingsNonce = openRecordingsNonce)
       }
     }
   }
@@ -49,6 +52,12 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun handleAutoStartIntent(intent: Intent?) {
+    if (intent?.getStringExtra(SyncNotificationHelper.EXTRA_OPEN_TAB) ==
+      SyncNotificationHelper.TAB_RECORDINGS
+    ) {
+      intent.removeExtra(SyncNotificationHelper.EXTRA_OPEN_TAB)
+      openRecordingsNonce += 1
+    }
     if (intent?.getBooleanExtra(CallRecorderService.EXTRA_AUTO_START_FROM_NOTIF, false) == true) {
       intent.removeExtra(CallRecorderService.EXTRA_AUTO_START_FROM_NOTIF)
       val phone = intent.getStringExtra(CallRecorderService.EXTRA_PHONE_NUMBER).orEmpty().ifBlank { "ডিফল্ট কল" }
@@ -60,7 +69,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AppRoot() {
+fun AppRoot(openRecordingsNonce: Int = 0) {
   val context = LocalContext.current
   val prefsStore = remember(context) { LocalPrefsStore(context) }
   var isAppLocked by remember { mutableStateOf(prefsStore.isAppLockReady()) }
@@ -102,6 +111,7 @@ fun AppRoot() {
     key(user.uid) {
       AuthenticatedCallSyncShell(
         currentUser = user,
+        openRecordingsNonce = openRecordingsNonce,
         onLockNow = {
           if (prefsStore.isAppLockReady()) {
             isAppLocked = true

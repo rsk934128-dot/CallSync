@@ -223,6 +223,7 @@ object PendingCloudUploadManager {
 
         _isFlushingFlow.value = true
         var uploadedNow = 0
+        val completedForNotif = mutableListOf<Triple<PendingCloudUploadItem, Boolean, String>>()
         try {
           AppCheckInitializer.configureAppCheck(appCtx)
           val repository = CallSyncRepository(appCtx)
@@ -230,6 +231,10 @@ object PendingCloudUploadManager {
           val prefs = LocalPrefsStore(appCtx)
           val deviceId = DeviceIdentityManager.getDeviceId(appCtx)
           val deviceName = DeviceIdentityManager.getDeviceName(appCtx)
+          val isBatchFlush = snapshot.size > 1
+          val batchId =
+            if (isBatchFlush) "batch_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            else ""
 
           for (initialItem in snapshot) {
             if (!isNetworkAvailable(appCtx)) break
@@ -324,6 +329,8 @@ object PendingCloudUploadManager {
                     recordingId = item.targetRecordingId,
                     webhookUrl = targetUrl,
                     authToken = authToken,
+                    suppressIndividualPush = isBatchFlush,
+                    batchId = batchId,
                   )
                 }
               if (outcome == null) {
@@ -374,6 +381,91 @@ object PendingCloudUploadManager {
             if (item.recordCreated && item.chunksUploaded && (!shouldSendWebhook || item.webhookCompleted)) {
               removeItem(appCtx, item.id)
               uploadedNow += 1
+              val viaWebhook = shouldSendWebhook && item.webhookCompleted
+              completedForNotif += Triple(item, viaWebhook, deviceName)
+            }
+          }
+
+          if (completedForNotif.size == 1) {
+            val (onlyItem, viaWebhook, devName) = completedForNotif.first()
+            SyncNotificationHelper.notifyRecordingReachedWebsite(
+              context = appCtx,
+              recordingId = onlyItem.targetRecordingId,
+              contactName = onlyItem.contactName,
+              phoneNumber = onlyItem.phoneNumber,
+              callDirection = onlyItem.callDirection,
+              durationSeconds = onlyItem.durationSeconds,
+              deviceName = devName,
+              viaWebhook = viaWebhook,
+            )
+            if (isBatchFlush && viaWebhook) {
+              val singleCaller =
+                onlyItem.contactName.ifBlank { onlyItem.phoneNumber.ifBlank { "কল রেকর্ডিং" } }
+              withTimeoutOrNull(15_000L) {
+                webhookUploader.sendBatchPushNotification(
+                  webhookUrl = prefs.webhookUrl,
+                  authToken = prefs.webhookAuthToken,
+                  userId = uid,
+                  batchId = batchId,
+                  recordingIds = listOf(onlyItem.targetRecordingId),
+                  recordingCount = 1,
+                  totalDurationSeconds = onlyItem.durationSeconds,
+                  latestCallerLabel = singleCaller,
+                  sourceDeviceId = deviceId,
+                  sourceDeviceName = devName,
+                  viaWebhook = true,
+                )
+              }
+            }
+          } else if (completedForNotif.size > 1) {
+            val completedIds = completedForNotif.map { it.first.targetRecordingId }
+            val totalDuration = completedForNotif.sumOf { it.first.durationSeconds }
+            val latest = completedForNotif.last().first
+            val latestLabel = latest.contactName.ifBlank { latest.phoneNumber.ifBlank { "কল রেকর্ডিং" } }
+            val anyViaWebhook = completedForNotif.any { it.second }
+            val connectedCount =
+              withTimeoutOrNull(8_000L) { repository.getActiveDeviceCount(uid) } ?: 0
+
+            SyncNotificationHelper.notifyBatchUploadedToWebsite(
+              context = appCtx,
+              recordingIds = completedIds,
+              latestCallerLabel = latestLabel,
+              viaWebhook = anyViaWebhook,
+              batchId = batchId,
+              totalDurationSeconds = totalDuration,
+              sourceDeviceName = deviceName,
+              targetDeviceCount = connectedCount,
+            )
+
+            withTimeoutOrNull(15_000L) {
+              repository.createSyncBatchNotification(
+                userId = uid,
+                batchId = batchId,
+                sourceDeviceId = deviceId,
+                sourceDeviceName = deviceName,
+                recordingIds = completedIds,
+                recordingCount = completedIds.size.toLong(),
+                totalDurationSeconds = totalDuration,
+                latestCallerLabel = latestLabel,
+                viaWebhook = anyViaWebhook,
+                targetDeviceCount = connectedCount.toLong(),
+              )
+            }
+
+            withTimeoutOrNull(15_000L) {
+              webhookUploader.sendBatchPushNotification(
+                webhookUrl = prefs.webhookUrl,
+                authToken = prefs.webhookAuthToken,
+                userId = uid,
+                batchId = batchId,
+                recordingIds = completedIds,
+                recordingCount = completedIds.size,
+                totalDurationSeconds = totalDuration,
+                latestCallerLabel = latestLabel,
+                sourceDeviceId = deviceId,
+                sourceDeviceName = deviceName,
+                viaWebhook = anyViaWebhook,
+              )
             }
           }
 

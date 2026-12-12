@@ -1,3 +1,5 @@
+const { dispatchRecordingPushNotifications, getVapidConfig } = require("./_webpush");
+
 const MAX_IN_MEMORY_EVENTS = 25;
 
 // Warm-instance cache for live dashboard inspection during active sessions
@@ -107,6 +109,7 @@ async function handler(req, res) {
       ok: true,
       service: "CallSync Vercel Webhook Receiver",
       blobStorageConfigured: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
+      webPushConfigured: getVapidConfig().configured,
       recentCount: recentEvents.length,
       events: recentEvents,
     });
@@ -164,9 +167,14 @@ async function handler(req, res) {
         storageMode = "vercel_blob";
       }
 
+      const batchId = String(fields.batchId || "").trim().slice(0, 128);
+      const suppressIndividualPush =
+        String(fields.suppressIndividualPush || "").trim().toLowerCase() === "true";
+
       const entry = {
         id: fields.recordingId || `rec_${Date.now()}`,
         type: "recording",
+        userId: String(fields.userId || "").trim().slice(0, 128),
         recordingId: fields.recordingId || "",
         phoneNumber: fields.phoneNumber || "Unknown",
         contactName: fields.contactName || "",
@@ -175,12 +183,29 @@ async function handler(req, res) {
         fileSizeBytes: audioFile ? audioFile.size : Number(fields.fileSizeBytes || 0),
         fileName: audioFile ? audioFile.fileName : "recording.m4a",
         deviceModel: fields.deviceModel || "",
+        deviceName: fields.deviceName || fields.deviceModel || "",
         notes: fields.notes || "",
+        batchId,
+        suppressIndividualPush,
         storageMode,
         blobUrl: blobInfo ? blobInfo.url : null,
         receivedAt: new Date().toISOString(),
       };
       recordEvent(entry);
+
+      let pushResult = null;
+      if (suppressIndividualPush) {
+        pushResult = { skipped: true, suppressedByBatch: true, batchId };
+      } else {
+        try {
+          pushResult = await Promise.race([
+            dispatchRecordingPushNotifications(entry),
+            new Promise((resolve) => setTimeout(() => resolve({ timedOut: true }), 2500)),
+          ]);
+        } catch {
+          pushResult = null;
+        }
+      }
 
       return res.status(200).json({
         ok: true,
@@ -192,6 +217,7 @@ async function handler(req, res) {
         size: entry.fileSizeBytes,
         durationSeconds: entry.durationSeconds,
         blobUrl: entry.blobUrl,
+        webPush: pushResult,
         receivedAt: entry.receivedAt,
       });
     }

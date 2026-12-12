@@ -16,5 +16,7 @@
     <string name="notification_monitor_text">ডিফল্ট কল অ্যাপ থেকে কল হলে স্বয়ংক্রিয়ভাবে রেকর্ড হবে</string>
     <string name="notification_tap_record_title">কল চলছে — রেকর্ড শুরু করতে ট্যাপ করুন</string>
     <string name="notification_tap_record_text">Android নিরাপত্তা সীমার কারণে ব্যাকগ্রাউন্ড মাইক্রোফোন চালু করতে ট্যাপ করুন</string>
+    <string name="notification_sync_channel_name">ওয়েবসাইট সিঙ্ক নোটিফিকেশন</string>
+    <string name="notification_sync_channel_desc">কল রেকর্ডিং ওয়েবসাইটে বা ক্লাউড ভল্টে পৌঁছালে সাথে সাথে নোটিফিকেশন পাঠায়</string>
     <string name="accessibility_service_desc">Android 10+ ফোনে কল শুরু হলেই নোটিফিকেশন ছাড়া অটো-রেকর্ড চালু করতে এবং কল চলাকালে কলের অডিও স্পষ্টভাবে রেকর্ড করতে CallSync এই অনুমতি ব্যবহার করে। এটি স্ক্রিনের কোনো লেখা বা বার্তা পড়ে না।</string>
 </resources>
