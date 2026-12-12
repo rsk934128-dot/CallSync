@@ -19,6 +19,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import android.util.Base64
 import com.example.recording.HiddenVaultStorage
@@ -169,6 +170,8 @@ class CallSyncRepository(
     userId: String,
     folderLabel: String? = null,
     status: String? = null,
+    deviceId: String = "",
+    pendingBackupCount: Long? = null,
   ): Result<Unit> {
     val docPath = "users/$userId"
     return try {
@@ -203,6 +206,26 @@ class CallSyncRepository(
       } else {
         docRef.update(updates).await()
       }
+
+      val safeDevId = deviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128)
+      if (safeDevId.isNotBlank()) {
+        val devRef = docRef.collection("devices").document(safeDevId)
+        val devSnap = devRef.get().await()
+        if (devSnap.exists()) {
+          val devUpdates =
+            mutableMapOf<String, Any>(
+              "active" to true,
+              "lastSeenAt" to FieldValue.serverTimestamp(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          if (folderLabel != null) devUpdates["folderLabel"] = folderLabel.trim().take(160)
+          if (status != null) devUpdates["remoteSyncStatus"] = status.trim().take(200)
+          if (pendingBackupCount != null) {
+            devUpdates["pendingBackupCount"] = pendingBackupCount.coerceIn(0L, 100_000L)
+          }
+          devRef.update(devUpdates).await()
+        }
+      }
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -236,13 +259,29 @@ class CallSyncRepository(
     )
   }
 
-  suspend fun createRecordingRecord(userId: String, recording: CallRecording): Result<String> {
+  suspend fun createRecordingRecord(
+    userId: String,
+    recording: CallRecording,
+    preferredRecordingId: String = "",
+  ): Result<String> {
     var docPath = "users/$userId/recordings"
     return try {
       val uid = requireUserId()
       check(uid == userId) { "Cross-user write blocked" }
-      val docRef = db.collection("users").document(userId).collection("recordings").document()
+      val recCol = db.collection("users").document(userId).collection("recordings")
+      val cleanPreferred =
+        preferredRecordingId.trim().takeIf {
+          it.length in 1..64 && it.matches(Regex("^[a-zA-Z0-9_\\-]+$"))
+        }
+      val docRef = if (cleanPreferred != null) recCol.document(cleanPreferred) else recCol.document()
       docPath = docRef.path
+
+      if (cleanPreferred != null) {
+        val existing = docRef.get(Source.SERVER).await()
+        if (existing.exists()) {
+          return Result.success(docRef.id)
+        }
+      }
 
       val cleanPhone = recording.phoneNumber.trim().ifBlank { "অজানা নম্বর" }.take(60)
       val cleanContact = recording.contactName.trim().take(100)
@@ -435,8 +474,16 @@ class CallSyncRepository(
 
       val recRef =
         db.collection("users").document(userId).collection("recordings").document(recordingId)
+      val existingChunkIds =
+        try {
+          recRef.collection("audio_chunks").get(Source.SERVER).await().documents.map { it.id }.toSet()
+        } catch (_: Exception) {
+          emptySet()
+        }
       val actualTotal = chunks.size.coerceAtMost(maxChunks)
       for (idx in 0 until actualTotal) {
+        val chunkDocId = "chunk_$idx"
+        if (chunkDocId in existingChunkIds) continue
         val chunkPayload =
           mapOf(
             "userId" to uid,
@@ -447,7 +494,7 @@ class CallSyncRepository(
             "mimeType" to cleanMime,
             "createdAt" to FieldValue.serverTimestamp(),
           )
-        recRef.collection("audio_chunks").document("chunk_$idx").set(chunkPayload).await()
+        recRef.collection("audio_chunks").document(chunkDocId).set(chunkPayload).await()
       }
 
       val updatePayload =
@@ -738,6 +785,9 @@ class CallSyncRepository(
     deviceModel: String,
     osVersion: String,
     autoRecordEnabled: Boolean,
+    folderLabel: String? = null,
+    pendingBackupCount: Long? = null,
+    remoteSyncStatus: String? = null,
   ): Result<String> {
     val safeId = deviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128)
     val docPath = "users/$userId/devices/$safeId"
@@ -754,7 +804,7 @@ class CallSyncRepository(
       val existing = docRef.get().await()
       if (!existing.exists()) {
         val payload =
-          mapOf(
+          mutableMapOf<String, Any>(
             "userId" to uid,
             "deviceId" to safeId,
             "deviceName" to cleanName,
@@ -767,25 +817,95 @@ class CallSyncRepository(
             "lastSeenAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
           )
+        if (folderLabel != null) payload["folderLabel"] = folderLabel.trim().take(160)
+        if (pendingBackupCount != null) {
+          payload["pendingBackupCount"] = pendingBackupCount.coerceIn(0L, 100_000L)
+        }
+        if (remoteSyncStatus != null) payload["remoteSyncStatus"] = remoteSyncStatus.trim().take(200)
         docRef.set(payload).await()
         Result.success(cleanName)
       } else {
         val remoteName = existing.getString("deviceName")?.trim().orEmpty()
-        docRef
-          .update(
-            mapOf(
-              "deviceModel" to cleanModel,
-              "osVersion" to cleanOs,
-              "platform" to DevicePlatform.ANDROID.name,
-              "autoRecordEnabled" to autoRecordEnabled,
-              "active" to true,
-              "lastSeenAt" to FieldValue.serverTimestamp(),
-              "updatedAt" to FieldValue.serverTimestamp(),
-            )
+        val updates =
+          mutableMapOf<String, Any>(
+            "deviceModel" to cleanModel,
+            "osVersion" to cleanOs,
+            "platform" to DevicePlatform.ANDROID.name,
+            "autoRecordEnabled" to autoRecordEnabled,
+            "active" to true,
+            "lastSeenAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
           )
-          .await()
+        if (folderLabel != null) updates["folderLabel"] = folderLabel.trim().take(160)
+        if (pendingBackupCount != null) {
+          updates["pendingBackupCount"] = pendingBackupCount.coerceIn(0L, 100_000L)
+        }
+        if (remoteSyncStatus != null) updates["remoteSyncStatus"] = remoteSyncStatus.trim().take(200)
+        docRef.update(updates).await()
         Result.success(remoteName.ifBlank { cleanName })
       }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun toggleDeviceAutoRecord(
+    userId: String,
+    deviceId: String,
+    enabled: Boolean,
+  ): Result<Unit> {
+    val safeId = deviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128)
+    val docPath = "users/$userId/devices/$safeId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user write blocked" }
+      require(safeId.isNotBlank()) { "Device ID required" }
+      db.collection("users")
+        .document(userId)
+        .collection("devices")
+        .document(safeId)
+        .update(
+          mapOf(
+            "autoRecordEnabled" to enabled,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun triggerRemoteDeviceSync(
+    userId: String,
+    deviceId: String,
+  ): Result<Unit> {
+    val safeId = deviceId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").take(128)
+    val docPath = "users/$userId/devices/$safeId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "Cross-user write blocked" }
+      require(safeId.isNotBlank()) { "Device ID required" }
+      db.collection("users")
+        .document(userId)
+        .collection("devices")
+        .document(safeId)
+        .update(
+          mapOf(
+            "remoteSyncNonce" to System.currentTimeMillis(),
+            "remoteSyncStatus" to "অন্য ডিভাইস থেকে রিমোট সিঙ্ক অনুরোধ পাঠানো হয়েছে...",
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {

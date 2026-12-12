@@ -10,8 +10,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.database.ContentObserver
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.provider.DocumentsContract
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
@@ -21,15 +29,29 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.AppCheckInitializer
+import com.example.data.CallSyncRepository
 import com.example.data.LocalPrefsStore
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
- * Persistent lightweight call-monitor foreground service so TelephonyCallback / PhoneStateListener
- * reliably catches incoming and outgoing calls initiated from the default Calling app.
+ * Persistent foreground service that:
+ * 1) Listens to Telephony call state for automatic call recording.
+ * 2) Watches the connected SAF Recordings folder (+ subfolders) so new audio recordings are
+ *    backed up to the hidden vault automatically as soon as they finish saving.
+ * 3) Listens for ConnectivityManager network availability so any offline backups are
+ *    immediately flushed to Firestore Cloud Vault and the Website once internet returns.
  */
 class CallMonitorService : Service() {
 
@@ -37,21 +59,36 @@ class CallMonitorService : Service() {
   private var modernCallback: Any? = null
   @Suppress("DEPRECATION")
   private var legacyListener: PhoneStateListener? = null
-  private var isListening = false
+  private var isListeningTelephony = false
+
   private var remoteSyncListener: ListenerRegistration? = null
+  private var deviceSyncListener: ListenerRegistration? = null
   private var remoteSyncUid: String? = null
+  private var heartbeatJob: Job? = null
+
+  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private var connectivityManager: ConnectivityManager? = null
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  @Volatile private var wasOnline: Boolean = false
+  private var networkFlushJob: Job? = null
+
+  private var registeredFolderUri: String = ""
+  private val folderObservers = mutableListOf<ContentObserver>()
+  private var folderDebounceJob: Job? = null
+  private var folderPollJob: Job? = null
 
   override fun onCreate() {
     super.onCreate()
     ensureMonitorChannel()
     telephonyManager = getSystemService(TelephonyManager::class.java)
+    connectivityManager = getSystemService(ConnectivityManager::class.java)
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP_MONITOR) {
-      unregisterPhoneListener()
+      cleanupAllWatchers()
       RecorderStateHolder.setMonitorActive(false)
       stopForeground(STOP_FOREGROUND_REMOVE)
       stopSelf()
@@ -66,14 +103,22 @@ class CallMonitorService : Service() {
       ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
 
-    if (!prefs.autoRecordCalls || !hasPhone || !hasAudio) {
+    val shouldMonitorCalls = prefs.autoRecordCalls && hasPhone && hasAudio
+    val shouldWatchFolder = prefs.deviceCallFolderUri.isNotBlank() && prefs.autoImportDeviceCallFolder
+    val hasPendingOffline = PendingCloudUploadManager.hasPendingItems(this)
+
+    if (!shouldMonitorCalls && !shouldWatchFolder && !hasPendingOffline) {
       RecorderStateHolder.setMonitorActive(false)
       stopSelf()
       return START_NOT_STICKY
     }
 
     try {
-      val notification = buildMonitorNotification()
+      val notification =
+        buildMonitorNotification(
+          shouldMonitorCalls = shouldMonitorCalls,
+          shouldWatchFolder = shouldWatchFolder,
+        )
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         startForeground(
           MONITOR_NOTIFICATION_ID,
@@ -90,14 +135,233 @@ class CallMonitorService : Service() {
       return START_NOT_STICKY
     }
 
-    registerPhoneListener()
+    if (shouldMonitorCalls) {
+      registerPhoneListener()
+    } else {
+      unregisterPhoneListener()
+    }
+
     ensureRemoteSyncListener()
+    ensureNetworkCallback()
+    ensureFolderWatcher(shouldWatchFolder, prefs.deviceCallFolderUri)
+    ensureHeartbeatLoop()
     RecorderStateHolder.setMonitorActive(true)
+
+    // Initial startup pass: hydrate queue count, check folder once, and flush if online
+    serviceScope.launch {
+      PendingCloudUploadManager.refreshState(applicationContext)
+      if (shouldWatchFolder) {
+        DeviceCallFolderImporter.importNewRecordings(
+          context = applicationContext,
+          maxFiles = 25,
+          onlyModifiedWithinMs = null,
+          refreshNoMedia = false,
+        )
+      } else if (PendingCloudUploadManager.hasPendingItems(applicationContext)) {
+        PendingCloudUploadManager.flushPendingUploads(applicationContext)
+      }
+    }
+
     return START_STICKY
   }
 
+  private fun ensureNetworkCallback() {
+    val cm = connectivityManager ?: return
+    wasOnline = PendingCloudUploadManager.isNetworkAvailable(applicationContext)
+    if (networkCallback != null) return
+
+    val callback =
+      object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+          onConnectivityChanged(likelyOnline = true)
+        }
+
+        override fun onCapabilitiesChanged(
+          network: Network,
+          networkCapabilities: NetworkCapabilities,
+        ) {
+          val hasInternet =
+            networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+          val notSuspended =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+              networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+            } else {
+              true
+            }
+          onConnectivityChanged(likelyOnline = hasInternet && notSuspended)
+        }
+
+        override fun onLost(network: Network) {
+          val stillOnline = PendingCloudUploadManager.isNetworkAvailable(applicationContext)
+          PendingCloudUploadManager.updateNetworkState(stillOnline)
+          wasOnline = stillOnline
+        }
+      }
+
+    try {
+      cm.registerDefaultNetworkCallback(callback)
+      networkCallback = callback
+    } catch (e: Exception) {
+      Log.w(TAG, "Unable to register NetworkCallback: ${e.message}")
+    }
+  }
+
+  private fun onConnectivityChanged(likelyOnline: Boolean) {
+    PendingCloudUploadManager.updateNetworkState(likelyOnline)
+    if (!likelyOnline) {
+      wasOnline = false
+      return
+    }
+    val justReconnected = !wasOnline
+    wasOnline = true
+    val hasPending = PendingCloudUploadManager.hasPendingItems(applicationContext)
+    if (!justReconnected && !hasPending) return
+
+    networkFlushJob?.cancel()
+    networkFlushJob =
+      serviceScope.launch {
+        // Allow DNS & TLS sockets to settle after radio/Wi-Fi handoff
+        delay(1_500L)
+        if (!PendingCloudUploadManager.isNetworkAvailable(applicationContext)) return@launch
+
+        val prefs = LocalPrefsStore(applicationContext)
+        if (prefs.deviceCallFolderUri.isNotBlank() && prefs.autoImportDeviceCallFolder) {
+          DeviceCallFolderImporter.importNewRecordings(
+            context = applicationContext,
+            maxFiles = 25,
+            onlyModifiedWithinMs = null,
+            refreshNoMedia = false,
+          )
+        }
+        PendingCloudUploadManager.flushPendingUploads(applicationContext)
+      }
+  }
+
+  private fun ensureFolderWatcher(enabled: Boolean, rawFolderUri: String) {
+    if (!enabled || rawFolderUri.isBlank()) {
+      unregisterFolderObservers()
+      folderPollJob?.cancel()
+      folderPollJob = null
+      registeredFolderUri = ""
+      return
+    }
+
+    if (registeredFolderUri != rawFolderUri || folderObservers.isEmpty()) {
+      registerFolderObservers(rawFolderUri)
+    }
+
+    if (folderPollJob == null || folderPollJob?.isActive != true) {
+      folderPollJob =
+        serviceScope.launch {
+          while (isActive) {
+            delay(FOLDER_POLL_INTERVAL_MS)
+            val prefs = LocalPrefsStore(applicationContext)
+            if (prefs.deviceCallFolderUri.isBlank() || !prefs.autoImportDeviceCallFolder) {
+              break
+            }
+            DeviceCallFolderImporter.importNewRecordings(
+              context = applicationContext,
+              maxFiles = 25,
+              onlyModifiedWithinMs = null,
+              refreshNoMedia = false,
+            )
+            if (PendingCloudUploadManager.hasPendingItems(applicationContext) &&
+              PendingCloudUploadManager.isNetworkAvailable(applicationContext)
+            ) {
+              PendingCloudUploadManager.flushPendingUploads(applicationContext)
+            }
+          }
+        }
+    }
+  }
+
+  private fun registerFolderObservers(rawFolderUri: String) {
+    unregisterFolderObservers()
+    registeredFolderUri = rawFolderUri
+
+    serviceScope.launch {
+      val treeUri =
+        try {
+          Uri.parse(rawFolderUri)
+        } catch (_: Exception) {
+          return@launch
+        }
+
+      val folderDocIds = DeviceCallFolderImporter.listAllDirectoryIds(applicationContext, treeUri)
+      val urisToWatch =
+        folderDocIds
+          .mapNotNull { docId ->
+            try {
+              DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            } catch (_: Exception) {
+              null
+            }
+          }
+          .distinct()
+
+      val handler = Handler(Looper.getMainLooper())
+      val observer =
+        object : ContentObserver(handler) {
+          override fun onChange(selfChange: Boolean) {
+            onChange(selfChange, null)
+          }
+
+          override fun onChange(selfChange: Boolean, uri: Uri?) {
+            val uriStr = uri?.toString().orEmpty()
+            if (uriStr.contains(".nomedia", ignoreCase = true)) return
+            scheduleDebouncedFolderScan()
+          }
+        }
+
+      var registeredAny = false
+      for (watchUri in urisToWatch) {
+        try {
+          contentResolver.registerContentObserver(watchUri, true, observer)
+          registeredAny = true
+        } catch (e: Exception) {
+          Log.w(TAG, "Failed registering observer on $watchUri: ${e.message}")
+        }
+      }
+      if (registeredAny) {
+        synchronized(folderObservers) {
+          folderObservers += observer
+        }
+      }
+    }
+  }
+
+  private fun scheduleDebouncedFolderScan() {
+    folderDebounceJob?.cancel()
+    folderDebounceJob =
+      serviceScope.launch {
+        // Coalesce burst file-write events & let OEM recorder finish closing file
+        delay(2_800L)
+        val prefs = LocalPrefsStore(applicationContext)
+        if (prefs.deviceCallFolderUri.isBlank() || !prefs.autoImportDeviceCallFolder) return@launch
+        DeviceCallFolderImporter.importNewRecordings(
+          context = applicationContext,
+          maxFiles = 25,
+          onlyModifiedWithinMs = null,
+          refreshNoMedia = false,
+        )
+      }
+  }
+
+  private fun unregisterFolderObservers() {
+    synchronized(folderObservers) {
+      for (observer in folderObservers) {
+        try {
+          contentResolver.unregisterContentObserver(observer)
+        } catch (_: Exception) {}
+      }
+      folderObservers.clear()
+    }
+    folderDebounceJob?.cancel()
+    folderDebounceJob = null
+  }
+
   private fun registerPhoneListener() {
-    if (isListening) return
+    if (isListeningTelephony) return
     val tm = telephonyManager ?: return
     val hasPhone =
       ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) ==
@@ -110,7 +374,7 @@ class CallMonitorService : Service() {
       } else {
         registerLegacyListener(tm)
       }
-      isListening = true
+      isListeningTelephony = true
     } catch (e: SecurityException) {
       Log.w(TAG, "Missing READ_PHONE_STATE for telephony listener: ${e.message}")
     } catch (e: Exception) {
@@ -148,7 +412,7 @@ class CallMonitorService : Service() {
   }
 
   private fun unregisterPhoneListener() {
-    if (!isListening) return
+    if (!isListeningTelephony) return
     val tm = telephonyManager ?: return
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -160,7 +424,7 @@ class CallMonitorService : Service() {
         legacyListener = null
       }
     } catch (_: Exception) {}
-    isListening = false
+    isListeningTelephony = false
   }
 
   private fun ensureMonitorChannel() {
@@ -179,7 +443,10 @@ class CallMonitorService : Service() {
     }
   }
 
-  private fun buildMonitorNotification(): Notification {
+  private fun buildMonitorNotification(
+    shouldMonitorCalls: Boolean,
+    shouldWatchFolder: Boolean,
+  ): Notification {
     val openIntent =
       PendingIntent.getActivity(
         this,
@@ -187,14 +454,67 @@ class CallMonitorService : Service() {
         Intent(this, MainActivity::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
+    val subtitle =
+      when {
+        shouldMonitorCalls && shouldWatchFolder ->
+          "নতুন রেকর্ডিং ফোল্ডার ও কল মনিটর চলছে — অফলাইনে ব্যাকআপ হবে"
+        shouldWatchFolder ->
+          "ফোল্ডারে নতুন রেকর্ডিং এলেই স্বয়ংক্রিয়ভাবে ভল্ট ও ওয়েবসাইটে পাঠাবে"
+        else -> getString(R.string.notification_monitor_text)
+      }
     return NotificationCompat.Builder(this, MONITOR_CHANNEL_ID)
       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
       .setContentTitle(getString(R.string.notification_monitor_title))
-      .setContentText(getString(R.string.notification_monitor_text))
+      .setContentText(subtitle)
       .setOngoing(true)
       .setPriority(NotificationCompat.PRIORITY_MIN)
       .setContentIntent(openIntent)
       .build()
+  }
+
+  private fun ensureHeartbeatLoop() {
+    if (heartbeatJob?.isActive == true) return
+    heartbeatJob =
+      serviceScope.launch {
+        while (isActive) {
+          sendDeviceHeartbeatIfOnline()
+          delay(HEARTBEAT_INTERVAL_MS)
+        }
+      }
+  }
+
+  private suspend fun sendDeviceHeartbeatIfOnline() {
+    if (!PendingCloudUploadManager.isNetworkAvailable(applicationContext)) return
+    val uid =
+      try {
+        Firebase.auth.currentUser?.uid
+      } catch (_: Exception) {
+        null
+      } ?: return
+    try {
+      AppCheckInitializer.configureAppCheck(applicationContext)
+      val prefs = LocalPrefsStore(applicationContext)
+      val repository = CallSyncRepository(applicationContext)
+      val myDeviceId = DeviceIdentityManager.getDeviceId(applicationContext)
+      val res =
+        repository.upsertCurrentDevice(
+          userId = uid,
+          deviceId = myDeviceId,
+          localDeviceName = DeviceIdentityManager.getDeviceName(applicationContext),
+          deviceModel = DeviceIdentityManager.getDeviceModel(),
+          osVersion = DeviceIdentityManager.getOsVersionLabel(),
+          autoRecordEnabled = prefs.autoRecordCalls,
+          folderLabel = prefs.deviceCallFolderLabel,
+          pendingBackupCount = PendingCloudUploadManager.pendingCountFlow.value.toLong(),
+        )
+      res.getOrNull()?.let { authoritativeName ->
+        if (authoritativeName.isNotBlank()) {
+          DeviceIdentityManager.saveDeviceAlias(applicationContext, authoritativeName)
+        }
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Device heartbeat skipped: ${e.message}")
+    }
   }
 
   private fun ensureRemoteSyncListener() {
@@ -204,8 +524,9 @@ class CallMonitorService : Service() {
       } catch (_: Exception) {
         null
       } ?: return
-    if (remoteSyncListener != null && remoteSyncUid == uid) return
+    if (remoteSyncListener != null && deviceSyncListener != null && remoteSyncUid == uid) return
     remoteSyncListener?.remove()
+    deviceSyncListener?.remove()
     remoteSyncUid = uid
     try {
       val dbId = getString(R.string.firestore_database_id)
@@ -218,16 +539,72 @@ class CallMonitorService : Service() {
             DeviceCallFolderImporter.handleRemoteSyncRequestIfNeeded(applicationContext, nonce)
           }
         }
+
+      val myDeviceId =
+        DeviceIdentityManager.getDeviceId(applicationContext)
+          .trim()
+          .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+          .take(128)
+      if (myDeviceId.isNotBlank()) {
+        deviceSyncListener =
+          db.collection("users")
+            .document(uid)
+            .collection("devices")
+            .document(myDeviceId)
+            .addSnapshotListener { snap, err ->
+              if (err != null || snap == null || !snap.exists()) return@addSnapshotListener
+              val nonce = snap.getLong("remoteSyncNonce") ?: 0L
+              if (nonce > 0L) {
+                DeviceCallFolderImporter.handleRemoteSyncRequestIfNeeded(applicationContext, nonce)
+              }
+              val remoteName = snap.getString("deviceName")?.trim().orEmpty()
+              if (remoteName.isNotBlank()) {
+                DeviceIdentityManager.saveDeviceAlias(applicationContext, remoteName)
+              }
+              val remoteAutoRecord = snap.getBoolean("autoRecordEnabled")
+              if (remoteAutoRecord != null) {
+                val prefs = LocalPrefsStore(applicationContext)
+                if (prefs.autoRecordCalls != remoteAutoRecord) {
+                  prefs.autoRecordCalls = remoteAutoRecord
+                  if (remoteAutoRecord) {
+                    registerPhoneListener()
+                  } else {
+                    unregisterPhoneListener()
+                  }
+                }
+              }
+            }
+      }
     } catch (e: Exception) {
       Log.w(TAG, "Unable to register remote sync listener: ${e.message}")
     }
   }
 
-  override fun onDestroy() {
+  private fun cleanupAllWatchers() {
     unregisterPhoneListener()
+    unregisterFolderObservers()
+    folderPollJob?.cancel()
+    folderPollJob = null
+    heartbeatJob?.cancel()
+    heartbeatJob = null
+    networkFlushJob?.cancel()
+    networkFlushJob = null
+    networkCallback?.let { cb ->
+      try {
+        connectivityManager?.unregisterNetworkCallback(cb)
+      } catch (_: Exception) {}
+    }
+    networkCallback = null
     remoteSyncListener?.remove()
     remoteSyncListener = null
+    deviceSyncListener?.remove()
+    deviceSyncListener = null
     remoteSyncUid = null
+  }
+
+  override fun onDestroy() {
+    cleanupAllWatchers()
+    serviceScope.cancel()
     RecorderStateHolder.setMonitorActive(false)
     super.onDestroy()
   }
@@ -236,22 +613,30 @@ class CallMonitorService : Service() {
     private const val TAG = "CallMonitorService"
     private const val MONITOR_CHANNEL_ID = "callsync_monitor_channel"
     private const val MONITOR_NOTIFICATION_ID = 4011
+    private const val FOLDER_POLL_INTERVAL_MS = 18_000L
+    private const val HEARTBEAT_INTERVAL_MS = 240_000L
     private const val ACTION_START_MONITOR = "com.example.recording.ACTION_START_MONITOR"
     private const val ACTION_STOP_MONITOR = "com.example.recording.ACTION_STOP_MONITOR"
 
     fun start(context: Context) {
       val appCtx = context.applicationContext
       val prefs = LocalPrefsStore(appCtx)
-      if (!prefs.autoRecordCalls) return
       val hasPhone =
         ContextCompat.checkSelfPermission(appCtx, Manifest.permission.READ_PHONE_STATE) ==
           PackageManager.PERMISSION_GRANTED
       val hasAudio =
         ContextCompat.checkSelfPermission(appCtx, Manifest.permission.RECORD_AUDIO) ==
           PackageManager.PERMISSION_GRANTED
-      if (!hasPhone || !hasAudio) return
 
-      val intent = Intent(appCtx, CallMonitorService::class.java).apply { action = ACTION_START_MONITOR }
+      val shouldMonitorCalls = prefs.autoRecordCalls && hasPhone && hasAudio
+      val shouldWatchFolder =
+        prefs.deviceCallFolderUri.isNotBlank() && prefs.autoImportDeviceCallFolder
+      val hasPendingOffline = PendingCloudUploadManager.hasPendingItems(appCtx)
+
+      if (!shouldMonitorCalls && !shouldWatchFolder && !hasPendingOffline) return
+
+      val intent =
+        Intent(appCtx, CallMonitorService::class.java).apply { action = ACTION_START_MONITOR }
       try {
         ContextCompat.startForegroundService(appCtx, intent)
       } catch (e: Exception) {

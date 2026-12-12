@@ -159,6 +159,7 @@ let currentUser = null;
 let unsubscribeRecordings = null;
 let unsubscribeDevices = null;
 let unsubscribeUserConfig = null;
+let webHeartbeatTimer = null;
 let remoteSyncBusy = false;
 let cloudRecordings = [];
 let cloudDevices = [];
@@ -486,6 +487,27 @@ function resolveRecordingDeviceLabel(rec) {
   return String(rec?.deviceName || "").trim();
 }
 
+function getDeviceLastSeenMs(dev) {
+  const ts = dev?.lastSeenAt || dev?.updatedAt;
+  if (!ts) return 0;
+  if (typeof ts.toMillis === "function") return ts.toMillis();
+  if (typeof ts.seconds === "number") return ts.seconds * 1000;
+  const parsed = new Date(ts).getTime();
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function getDevicePresenceBadge(dev, isSelf) {
+  const lastSeenMs = getDeviceLastSeenMs(dev);
+  const ageMs = lastSeenMs > 0 ? Math.max(0, Date.now() - lastSeenMs) : Number.POSITIVE_INFINITY;
+  if (isSelf || (dev?.active !== false && ageMs <= 6 * 60 * 1000)) {
+    return { cls: "online", text: "অনলাইন ✓" };
+  }
+  if (ageMs <= 24 * 60 * 60 * 1000) {
+    return { cls: "recent", text: "সক্রিয়" };
+  }
+  return { cls: "offline", text: "অফলাইন" };
+}
+
 function renderDevicesUi() {
   const totalDevices = cloudDevices.length;
   if (vaultDeviceCount) vaultDeviceCount.textContent = String(totalDevices);
@@ -498,43 +520,78 @@ function renderDevicesUi() {
     } else {
       multiDeviceGrid.innerHTML = cloudDevices
         .map((dev) => {
-          const isSelf = dev.deviceId === WEB_DEVICE_ID || dev.id === WEB_DEVICE_ID;
+          const devId = dev.deviceId || dev.id;
+          const isSelf = devId === WEB_DEVICE_ID;
           const isWeb = dev.platform === "WEB";
-          const recCount = cloudRecordings.filter((r) => r.deviceId === dev.deviceId).length;
-          const isSelected = activeDeviceFilter === dev.deviceId;
+          const recCount = cloudRecordings.filter((r) => r.deviceId === devId).length;
+          const isSelected = activeDeviceFilter === devId;
           const lastSeen = formatTimestamp(dev.lastSeenAt || dev.updatedAt);
+          const presence = getDevicePresenceBadge(dev, isSelf);
+          const folderLabel = String(dev.folderLabel || "").trim();
+          const pendingCount = Math.max(0, Number(dev.pendingBackupCount || 0));
+          const syncStatus = String(dev.remoteSyncStatus || "").trim();
           return `
             <div class="device-pill-card ${isSelf ? "is-self" : ""} ${
             isSelected ? "is-selected" : ""
-          }" data-device-card="${escapeHtml(dev.deviceId)}">
+          }" data-device-card="${escapeHtml(devId)}">
               <div class="device-pill-top">
                 <div class="device-pill-title">
                   <span>${isWeb ? "🌐" : "📱"} ${escapeHtml(dev.deviceName || dev.deviceModel)}</span>
                   ${isSelf ? '<span class="tag">এই ব্রাউজার</span>' : ""}
+                  <span class="presence-pill ${presence.cls}">${presence.text}</span>
                 </div>
                 <span class="tag ${isWeb ? "cyan" : ""}">${isWeb ? "ওয়েব" : `${recCount}টি কল`}</span>
               </div>
               <div class="device-pill-meta">
                 <div>${escapeHtml(dev.deviceModel || "")} • ${escapeHtml(dev.osVersion || "")}</div>
-                <div>সক্রিয়: ${escapeHtml(lastSeen)}${
+                <div>শেষ সক্রিয়: ${escapeHtml(lastSeen)}${
             !isWeb ? ` • ${dev.autoRecordEnabled ? "অটো-রেকর্ড চালু" : "অটো-রেকর্ড বন্ধ"}` : ""
           }</div>
+                ${
+                  !isWeb && (folderLabel || pendingCount > 0)
+                    ? `<div class="device-pill-badges">
+                        ${
+                          folderLabel
+                            ? `<span class="tag cyan">📁 ${escapeHtml(folderLabel)}</span>`
+                            : ""
+                        }
+                        ${
+                          pendingCount > 0
+                            ? `<span class="tag amber">⏳ ${pendingCount}টি ব্যাকআপ বাকি</span>`
+                            : ""
+                        }
+                      </div>`
+                    : ""
+                }
+                ${
+                  !isWeb && syncStatus
+                    ? `<div style="margin-top:4px;color:var(--emerald-bright);">${escapeHtml(
+                        syncStatus
+                      )}</div>`
+                    : ""
+                }
               </div>
               <div class="device-pill-actions">
                 ${
                   !isWeb
                     ? `<button type="button" class="btn btn-secondary btn-compact" data-device-action="filter" data-device-id="${escapeHtml(
-                        dev.deviceId
-                      )}">${isSelected ? "সব দেখান" : "কল ফিল্টার"}</button>`
+                        devId
+                      )}">${isSelected ? "সব দেখান" : `কল দেখুন (${recCount})`}</button>
+                      <button type="button" class="btn btn-secondary btn-compact" data-device-action="toggle-auto-record" data-device-id="${escapeHtml(
+                        devId
+                      )}">${dev.autoRecordEnabled ? "অটো-রেকর্ড: চালু ✓" : "অটো-রেকর্ড: বন্ধ"}</button>
+                      <button type="button" class="btn btn-ghost btn-compact" data-device-action="sync-device" data-device-id="${escapeHtml(
+                        devId
+                      )}">ফোন সিঙ্ক</button>`
                     : ""
                 }
                 <button type="button" class="btn btn-secondary btn-compact" data-device-action="rename" data-device-id="${escapeHtml(
-                  dev.deviceId
+                  devId
                 )}">নাম দিন</button>
                 ${
                   !isSelf
                     ? `<button type="button" class="btn btn-danger btn-compact" data-device-action="remove" data-device-id="${escapeHtml(
-                        dev.deviceId
+                        devId
                       )}">সরান</button>`
                     : ""
                 }
@@ -1122,6 +1179,30 @@ folderQuickChips?.addEventListener("click", (e) => {
   renderCloudRecordings();
 });
 
+function startWebHeartbeat(user) {
+  stopWebHeartbeat();
+  if (!user) return;
+  registerWebDeviceHeartbeat(user);
+  webHeartbeatTimer = window.setInterval(() => {
+    if (currentUser && document.visibilityState === "visible") {
+      registerWebDeviceHeartbeat(currentUser);
+    }
+  }, 4 * 60 * 1000);
+}
+
+function stopWebHeartbeat() {
+  if (webHeartbeatTimer !== null) {
+    window.clearInterval(webHeartbeatTimer);
+    webHeartbeatTimer = null;
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (currentUser && document.visibilityState === "visible") {
+    registerWebDeviceHeartbeat(currentUser);
+  }
+});
+
 function updateAuthUI(user) {
   currentUser = user || null;
   if (currentUser) {
@@ -1136,11 +1217,12 @@ function updateAuthUI(user) {
     if (userAvatarInitial) userAvatarInitial.textContent = display.charAt(0).toUpperCase();
     if (headerAccountBtn) headerAccountBtn.textContent = display.split(" ")[0];
 
-    registerWebDeviceHeartbeat(currentUser);
+    startWebHeartbeat(currentUser);
     subscribeUserConfig(currentUser);
     subscribeUserDevices(currentUser);
     subscribeUserRecordings(currentUser);
   } else {
+    stopWebHeartbeat();
     if (unsubscribeRecordings) {
       unsubscribeRecordings();
       unsubscribeRecordings = null;
@@ -1465,6 +1547,32 @@ multiDeviceGrid?.addEventListener("click", async (e) => {
     if (action === "filter") {
       activeDeviceFilter = activeDeviceFilter === devId ? "" : devId;
       renderCloudRecordings();
+    } else if (action === "toggle-auto-record") {
+      const nextEnabled = !target.autoRecordEnabled;
+      try {
+        await updateDoc(doc(db, "users", currentUser.uid, "devices", devId), {
+          autoRecordEnabled: nextEnabled,
+          updatedAt: serverTimestamp(),
+        });
+        showToast(
+          nextEnabled
+            ? `"${target.deviceName || target.deviceModel}" ফোনে অটো-রেকর্ড চালু করা হয়েছে ✓`
+            : `"${target.deviceName || target.deviceModel}" ফোনে অটো-রেকর্ড বন্ধ করা হয়েছে`
+        );
+      } catch (err) {
+        showToast(`অটো-রেকর্ড পরিবর্তন ব্যর্থ: ${err.message}`);
+      }
+    } else if (action === "sync-device") {
+      try {
+        await updateDoc(doc(db, "users", currentUser.uid, "devices", devId), {
+          remoteSyncNonce: Date.now(),
+          remoteSyncStatus: "ওয়েব থেকে রিমোট সিঙ্ক অনুরোধ পাঠানো হয়েছে...",
+          updatedAt: serverTimestamp(),
+        });
+        showToast(`"${target.deviceName || target.deviceModel}" ফোনে সিঙ্ক অনুরোধ পাঠানো হয়েছে ✓`);
+      } catch (err) {
+        showToast(`রিমোট সিঙ্ক ব্যর্থ: ${err.message}`);
+      }
     } else if (action === "rename") {
       const nextName = window.prompt("এই ডিভাইসের নতুন নাম লিখুন:", target.deviceName || target.deviceModel || "");
       if (nextName === null) return;

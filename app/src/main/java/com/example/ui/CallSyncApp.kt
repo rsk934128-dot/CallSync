@@ -264,7 +264,9 @@ fun AuthenticatedCallSyncShell(
   val userConfig = (userConfigState as? UiState.Success)?.data
   val recordingsList = (recordingsState as? UiState.Success)?.data.orEmpty()
   val devicesList = (devicesState as? UiState.Success)?.data.orEmpty()
-  val autoRecordEnabled = userConfig?.autoRecordCalls ?: true
+  val currentDeviceRecord = devicesList.firstOrNull { it.deviceId == vm.currentDeviceId }
+  val autoRecordEnabled = currentDeviceRecord?.autoRecordEnabled ?: prefsStore.autoRecordCalls
+  var requestedDeviceFilter by remember { mutableStateOf<String?>(null) }
 
   val roleManager =
     remember(context) {
@@ -343,14 +345,24 @@ fun AuthenticatedCallSyncShell(
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
         refreshAllPermissionStates()
+        vm.onForegroundResumed()
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  LaunchedEffect(callMonitorReady, autoRecordEnabled) {
-    if (callMonitorReady && autoRecordEnabled) {
+  LaunchedEffect(
+    callMonitorReady,
+    autoRecordEnabled,
+    deviceFolderState.isConnected,
+    deviceFolderState.autoImport,
+    deviceFolderState.pendingBackupCount,
+  ) {
+    val shouldRunCallMonitor = callMonitorReady && autoRecordEnabled
+    val shouldRunFolderMonitor = deviceFolderState.isConnected && deviceFolderState.autoImport
+    val hasPendingBackups = deviceFolderState.pendingBackupCount > 0
+    if (shouldRunCallMonitor || shouldRunFolderMonitor || hasPendingBackups) {
       CallMonitorService.start(context)
     } else {
       CallMonitorService.stop(context)
@@ -520,6 +532,8 @@ fun AuthenticatedCallSyncShell(
                 recordings = recordingsList,
                 devices = devicesList,
                 currentDeviceId = vm.currentDeviceId,
+                currentUserEmail = currentUser.email ?: currentUser.displayName.orEmpty(),
+                currentAutoRecordEnabled = autoRecordEnabled,
                 permissionsGranted = permissionsGranted,
                 supportsCallScreeningRole = supportsCallScreeningRole,
                 hasCallScreeningRole = hasCallScreeningRole,
@@ -583,6 +597,13 @@ fun AuthenticatedCallSyncShell(
                     snackbarHostState.showSnackbar(msg)
                   }
                 },
+                onOpenDeveloperOptions = {
+                  AppLockController.suppressNextBackgroundLock()
+                  OemPermissionHelper.launchDeveloperOptions(
+                    context,
+                    accessibilitySettingsLauncher,
+                  )
+                },
                 deviceFolderState = deviceFolderState,
                 onPickDeviceCallFolder = {
                   AppLockController.suppressNextBackgroundLock()
@@ -598,6 +619,12 @@ fun AuthenticatedCallSyncShell(
                 onToggleAutoSpeaker = { vm.toggleAutoSpeakerDuringCall(it) },
                 onRenameDevice = { id, newName -> vm.renameDevice(id, newName) },
                 onRemoveDevice = { id -> vm.removeDevice(id) },
+                onToggleDeviceAutoRecord = { id, enabled -> vm.toggleDeviceAutoRecord(id, enabled) },
+                onTriggerRemoteDeviceSync = { id -> vm.triggerRemoteDeviceSync(id) },
+                onOpenDeviceRecordings = { devId ->
+                  requestedDeviceFilter = devId
+                  navigateToTab(AppDestination.RECORDINGS)
+                },
                 onStartRecording = { num, name -> vm.startManualRecording(context, num, name) },
                 onStopRecording = { vm.stopRecording(context) },
                 onDialCall = { num, name -> vm.dialNumber(context, num, name) },
@@ -619,6 +646,8 @@ fun AuthenticatedCallSyncShell(
                 uploadingIds = uploadingIds,
                 devices = devicesList,
                 currentDeviceId = vm.currentDeviceId,
+                requestedDeviceFilter = requestedDeviceFilter,
+                onConsumeRequestedDeviceFilter = { requestedDeviceFilter = null },
                 onTogglePlay = { vm.togglePlay(it) },
                 onSeekAudio = { vm.seekAudio(it) },
                 onToggleSpeechBoost = { vm.toggleSpeechBoost() },

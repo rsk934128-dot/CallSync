@@ -11,16 +11,13 @@ import android.util.Log
 import com.example.data.AppCheckInitializer
 import com.example.data.CallSyncRepository
 import com.example.data.LocalPrefsStore
-import com.example.data.WebsiteWebhookUploader
 import com.example.model.CallDirection
-import com.example.model.CallRecording
-import com.example.model.UploadStatus
-import com.example.model.WebhookLog
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class FolderImportOutcome(
   val importedCount: Int,
@@ -58,6 +56,8 @@ object DeviceCallFolderImporter {
   private val remoteCommandMutex = Mutex()
   private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var pendingPostCallJob: Job? = null
+  @Volatile private var lastNoMediaEnsureKey: String = ""
+  private const val MIN_SETTLED_AGE_MS = 2_500L
 
   fun suggestedInitialUri(): Uri? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -107,7 +107,33 @@ object DeviceCallFolderImporter {
     if (prefs.hideDeviceCallFolderNomedia) {
       ensureNoMediaInSafFolder(ctx, treeUri)
     }
+    CallMonitorService.start(ctx)
     return label
+  }
+
+  fun listAllDirectoryIds(context: Context, treeUri: Uri): List<String> {
+    val result = mutableListOf<String>()
+    try {
+      val cr = context.contentResolver
+      val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+      val visited = HashSet<String>()
+      val queue = ArrayDeque<Pair<String, Int>>()
+      queue.add(rootDocId to 0)
+      visited.add(rootDocId)
+      result += rootDocId
+
+      while (queue.isNotEmpty()) {
+        val (parentId, depth) = queue.removeFirst()
+        if (depth >= MAX_SUBFOLDER_DEPTH) continue
+        for (childId in listChildDirectoryIds(cr, treeUri, parentId)) {
+          if (visited.add(childId)) {
+            result += childId
+            queue.add(childId to (depth + 1))
+          }
+        }
+      }
+    } catch (_: Exception) {}
+    return result
   }
 
   fun hasPersistedWriteGrant(context: Context, treeUri: Uri): Boolean {
@@ -288,8 +314,9 @@ object DeviceCallFolderImporter {
         delay(3_200L)
         importNewRecordings(
           context = appCtx,
-          maxFiles = 10,
+          maxFiles = 15,
           onlyModifiedWithinMs = 15 * 60_000L,
+          refreshNoMedia = false,
         )
       }
   }
@@ -304,6 +331,8 @@ object DeviceCallFolderImporter {
       userId = uid,
       folderLabel = label,
       status = statusText,
+      deviceId = DeviceIdentityManager.getDeviceId(appCtx),
+      pendingBackupCount = PendingCloudUploadManager.pendingCountFlow.value.toLong(),
     )
   }
 
@@ -319,12 +348,15 @@ object DeviceCallFolderImporter {
         val uid = Firebase.auth.currentUser?.uid ?: return@withLock
         AppCheckInitializer.configureAppCheck(appCtx)
         val repository = CallSyncRepository(appCtx)
+        val myDeviceId = DeviceIdentityManager.getDeviceId(appCtx)
 
         if (prefs.deviceCallFolderUri.isBlank()) {
           repository.updateRemoteSyncState(
             userId = uid,
             folderLabel = "",
             status = "ফোনে এখনো Music/Recordings ফোল্ডার নির্বাচন করা হয়নি",
+            deviceId = myDeviceId,
+            pendingBackupCount = PendingCloudUploadManager.pendingCountFlow.value.toLong(),
           )
           return@withLock
         }
@@ -333,6 +365,8 @@ object DeviceCallFolderImporter {
           userId = uid,
           folderLabel = prefs.deviceCallFolderLabel,
           status = "ফোনের ফোল্ডার স্ক্যান ও আপলোড চলছে...",
+          deviceId = myDeviceId,
+          pendingBackupCount = PendingCloudUploadManager.pendingCountFlow.value.toLong(),
         )
 
         val outcome =
@@ -345,6 +379,8 @@ object DeviceCallFolderImporter {
           userId = uid,
           folderLabel = prefs.deviceCallFolderLabel,
           status = outcome.summaryMessage.take(195),
+          deviceId = myDeviceId,
+          pendingBackupCount = PendingCloudUploadManager.pendingCountFlow.value.toLong(),
         )
       }
     }
@@ -372,6 +408,7 @@ object DeviceCallFolderImporter {
     context: Context,
     maxFiles: Int = 50,
     onlyModifiedWithinMs: Long? = null,
+    refreshNoMedia: Boolean = true,
   ): FolderImportOutcome =
     withContext(Dispatchers.IO) {
       importMutex.withLock {
@@ -400,10 +437,12 @@ object DeviceCallFolderImporter {
           }
 
         val noMediaOk =
-          if (prefs.hideDeviceCallFolderNomedia) {
-            ensureNoMediaInSafFolder(appCtx, treeUri)
+          if (prefs.hideDeviceCallFolderNomedia && (refreshNoMedia || lastNoMediaEnsureKey != rawUri)) {
+            val protected = ensureNoMediaInSafFolder(appCtx, treeUri)
+            if (protected) lastNoMediaEnsureKey = rawUri
+            protected
           } else {
-            false
+            prefs.hideDeviceCallFolderNomedia && lastNoMediaEnsureKey == rawUri
           }
 
         val rootShortLabel =
@@ -412,27 +451,44 @@ object DeviceCallFolderImporter {
             .substringAfterLast('/', prefs.deviceCallFolderLabel)
             .ifBlank { "Recordings" }
 
+        val nowMs = System.currentTimeMillis()
         val allAudioFiles = queryAudioCandidates(appCtx.contentResolver, treeUri, rootShortLabel)
         val unimported =
           allAudioFiles
             .asSequence()
             .filter { item ->
+              // Wait briefly until OEM Recorder finishes writing & flushing headers
+              item.lastModifiedMs <= 0L || (nowMs - item.lastModifiedMs) >= MIN_SETTLED_AGE_MS
+            }
+            .filter { item ->
               onlyModifiedWithinMs == null ||
-                (System.currentTimeMillis() - item.lastModifiedMs) <= onlyModifiedWithinMs
+                (nowMs - item.lastModifiedMs) <= onlyModifiedWithinMs
             }
             .filter { !prefs.isDeviceFileImported(it.signatureKey) }
-            .sortedByDescending { it.lastModifiedMs }
+            .sortedBy { it.lastModifiedMs }
             .toList()
 
         val candidates = unimported.take(maxFiles)
         val remainingCount = (unimported.size - candidates.size).coerceAtLeast(0)
 
         if (candidates.isEmpty()) {
+          val pendingCount = PendingCloudUploadManager.pendingCountFlow.value
           val msg =
-            if (allAudioFiles.isNotEmpty()) {
-              "সকল ফোল্ডারের ${allAudioFiles.size}টি রেকর্ডিং ইতিমধ্যে ক্লাউড ভল্টে সিঙ্ক করা আছে ✓"
-            } else {
-              "নির্বাচিত ফোল্ডার ও সাব-ফোল্ডারে কোনো অডিও ফাইল পাওয়া যায়নি"
+            when {
+              pendingCount > 0 && PendingCloudUploadManager.isNetworkAvailable(appCtx) -> {
+                val flushed = PendingCloudUploadManager.flushPendingUploads(appCtx)
+                if (flushed > 0) {
+                  "অফলাইনে থাকা ${flushed}টি ব্যাকআপ রেকর্ডিং ওয়েবসাইটে পাঠানো হয়েছে ✓"
+                } else {
+                  "অফলাইন ব্যাকআপ ভল্টে ${pendingCount}টি রেকর্ডিং অপেক্ষমাণ আছে"
+                }
+              }
+              pendingCount > 0 ->
+                "অফলাইন ভল্টে ${pendingCount}টি নতুন রেকর্ডিং ব্যাকআপ আছে — ইন্টারনেট এলেই ওয়েবসাইটে যাবে"
+              allAudioFiles.isNotEmpty() ->
+                "সকল ফোল্ডারের ${allAudioFiles.size}টি রেকর্ডিং ইতিমধ্যে ক্লাউড ভল্টে সিঙ্ক করা আছে ✓"
+              else ->
+                "নির্বাচিত ফোল্ডার ও সাব-ফোল্ডারে কোনো অডিও ফাইল পাওয়া যায়নি"
             }
           return@withLock FolderImportOutcome(
             importedCount = 0,
@@ -442,15 +498,9 @@ object DeviceCallFolderImporter {
           )
         }
 
-        AppCheckInitializer.configureAppCheck(appCtx)
-        val repository = CallSyncRepository(appCtx)
-        val webhookUploader = WebsiteWebhookUploader()
-        val uid = Firebase.auth.currentUser?.uid
         val canDeleteOriginals =
           prefs.moveAndHideImportedFiles && hasPersistedWriteGrant(appCtx, treeUri)
-        val autoUpload = prefs.autoUploadToWebsite
-        val targetUrl = prefs.webhookUrl.trim()
-        val authToken = prefs.webhookAuthToken.trim()
+        val isOnlineNow = PendingCloudUploadManager.isNetworkAvailable(appCtx)
 
         var importedCount = 0
         var hiddenOriginalsCount = 0
@@ -532,84 +582,36 @@ object DeviceCallFolderImporter {
           val tags =
             if (folderCategory.isNotBlank()) listOf(folderCategory) else emptyList()
 
-          if (uid != null) {
-            val initialStatus =
-              if (autoUpload && WebsiteWebhookUploader.isValidHttpUrl(targetUrl)) {
-                UploadStatus.UPLOADING
-              } else {
-                UploadStatus.PENDING
-              }
-            val record =
-              CallRecording(
-                userId = uid,
+          // Persist signature immediately after local hidden vault backup so it is NEVER re-imported
+          prefs.markDeviceFileImported(candidate.signatureKey)
+
+          PendingCloudUploadManager.enqueue(
+            context = appCtx,
+            item =
+              PendingCloudUploadItem(
+                targetRecordingId =
+                  "rec_${UUID.randomUUID().toString().replace("-", "").take(20)}",
+                signatureKey = candidate.signatureKey,
+                localVaultPath = finalVaultFile.absolutePath,
+                displayFileName = finalDisplayFileName,
                 phoneNumber = finalPhone,
                 contactName = finalContact,
                 callDirection = finalDirection.name,
                 durationSeconds = durationSec,
                 fileSizeBytes = finalVaultFile.length(),
-                localFilePath = finalVaultFile.absolutePath,
-                fileName = finalDisplayFileName,
                 notes =
                   "${folderCategory.ifBlank { "সিস্টেম ফোল্ডার" }} থেকে সংগৃহীত (${candidate.displayName})",
                 tags = tags,
-                uploadStatus = initialStatus.name,
-                webhookEndpoint = targetUrl,
-                httpResponseCode = 0L,
-                serverResponse = "ডিভাইস রেকর্ডিং থেকে গোপন ভল্টে ও ওয়েবসাইটে সিঙ্কড ✓",
-                uploadedAtEpochMs = 0L,
                 audioMimeType = finalMimeType,
-                deviceId = DeviceIdentityManager.getDeviceId(appCtx),
-                deviceName = DeviceIdentityManager.getDeviceName(appCtx),
-              )
-            val createRes = repository.createRecordingRecord(uid, record)
-            val recordingId = createRes.getOrNull()
-            if (recordingId != null) {
-              repository.syncRecordingAudioChunks(
-                userId = uid,
-                recordingId = recordingId,
-                file = finalVaultFile,
-                mimeType = finalMimeType,
-              )
-              if (initialStatus == UploadStatus.UPLOADING) {
-                val outcome =
-                  webhookUploader.uploadRecording(
-                    file = finalVaultFile,
-                    recording = record,
-                    recordingId = recordingId,
-                    webhookUrl = targetUrl,
-                    authToken = authToken,
-                  )
-                val finalStatus =
-                  if (outcome.success) UploadStatus.UPLOADED else UploadStatus.FAILED
-                val uploadedAt = if (outcome.success) System.currentTimeMillis() else 0L
-                repository.updateRecordingUploadStatus(
-                  userId = uid,
-                  recordingId = recordingId,
-                  status = finalStatus,
-                  endpoint = targetUrl,
-                  httpCode = outcome.httpCode,
-                  serverResponse = outcome.message,
-                  uploadedAtEpochMs = uploadedAt,
-                  audioUrl = outcome.blobUrl,
-                )
-                repository.addUploadLog(
-                  uid,
-                  WebhookLog(
-                    userId = uid,
-                    recordingId = recordingId,
-                    fileName = finalDisplayFileName,
-                    targetUrl = targetUrl,
-                    httpStatus = outcome.httpCode.toLong(),
-                    success = outcome.success,
-                    responseMessage = outcome.message,
-                    durationMs = outcome.durationMs,
-                  ),
-                )
-              }
-            }
-          }
+                serverInfo =
+                  if (isOnlineNow) {
+                    "ডিভাইস রেকর্ডিং থেকে গোপন ভল্টে ও ওয়েবসাইটে সিঙ্কড ✓"
+                  } else {
+                    "অফলাইন ভল্টে ব্যাকআপ সম্পন্ন — ইন্টারনেট পেলেই ওয়েবসাইটে যাবে"
+                  },
+              ),
+          )
 
-          prefs.markDeviceFileImported(candidate.signatureKey)
           importedCount += 1
 
           if (canDeleteOriginals) {
@@ -623,24 +625,42 @@ object DeviceCallFolderImporter {
           }
         }
 
+        val uploadedNow =
+          if (PendingCloudUploadManager.isNetworkAvailable(appCtx)) {
+            PendingCloudUploadManager.flushPendingUploads(appCtx)
+          } else {
+            0
+          }
+        val queuedRemaining = PendingCloudUploadManager.pendingCountFlow.value
+
         val remainingNote =
-          if (remainingCount > 0) " (আরও ${remainingCount}টি বাকি আছে — আবার সিঙ্ক চাপুন)" else ""
+          if (remainingCount > 0) " (আরও ${remainingCount}টি বাকি আছে — স্বয়ংক্রিয়ভাবে চলবে)" else ""
         val summary =
           when {
-            importedCount > 0 && hiddenOriginalsCount > 0 ->
-              "${importedCount}টি রেকর্ডিং ওয়েবসাইটে সিঙ্ক হয়েছে ও পাবলিক ফাইল লুকানো হয়েছে ✓$remainingNote"
+            importedCount > 0 && uploadedNow > 0 && hiddenOriginalsCount > 0 ->
+              "${uploadedNow}টি নতুন রেকর্ডিং ওয়েবসাইটে পাঠানো হয়েছে ও পাবলিক ফাইল লুকানো হয়েছে ✓$remainingNote"
+            importedCount > 0 && uploadedNow > 0 ->
+              "${uploadedNow}টি নতুন রেকর্ডিং ওয়েবসাইটে স্বয়ংক্রিয়ভাবে আপলোড হয়েছে ✓$remainingNote"
+            importedCount > 0 && queuedRemaining > 0 ->
+              "${importedCount}টি নতুন রেকর্ডিং অফলাইন ভল্টে ব্যাকআপ হয়েছে (${queuedRemaining}টি অপেক্ষমাণ — ইন্টারনেট চালু হলেই ওয়েবসাইটে যাবে) ✓$remainingNote"
             importedCount > 0 ->
-              "${importedCount}টি রেকর্ডিং গোপন ভল্ট ও ওয়েবসাইটে সিঙ্ক হয়েছে ✓$remainingNote"
+              "${importedCount}টি নতুন রেকর্ডিং গোপন ভল্টে সংরক্ষিত হয়েছে ✓$remainingNote"
             else ->
               "নতুন রেকর্ডিং ইম্পোর্ট করা যায়নি — ফোল্ডার অনুমতি যাচাই করুন"
           }
 
-        if (uid != null) {
-          repository.updateRemoteSyncState(
-            userId = uid,
-            folderLabel = prefs.deviceCallFolderLabel,
-            status = summary,
-          )
+        val uid = Firebase.auth.currentUser?.uid
+        if (uid != null && uploadedNow > 0) {
+          val repository = CallSyncRepository(appCtx)
+          withTimeoutOrNull(12_000L) {
+            repository.updateRemoteSyncState(
+              userId = uid,
+              folderLabel = prefs.deviceCallFolderLabel,
+              status = summary,
+              deviceId = DeviceIdentityManager.getDeviceId(appCtx),
+              pendingBackupCount = queuedRemaining.toLong(),
+            )
+          }
         }
 
         FolderImportOutcome(

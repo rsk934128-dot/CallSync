@@ -17,17 +17,10 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.example.data.AppCheckInitializer
-import com.example.data.CallSyncRepository
 import com.example.data.LocalPrefsStore
-import com.example.data.WebsiteWebhookUploader
 import com.example.model.CallDirection
-import com.example.model.CallRecording
-import com.example.model.UploadStatus
-import com.example.model.WebhookLog
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import java.io.File
+import java.util.UUID
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
@@ -57,11 +50,6 @@ class CallRecordingEngine(
   private val context = rawContext.applicationContext
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val prefsStore by lazy { LocalPrefsStore(context) }
-  private val repository by lazy {
-    AppCheckInitializer.configureAppCheck(context)
-    CallSyncRepository(context)
-  }
-  private val webhookUploader by lazy { WebsiteWebhookUploader() }
   private val callbackExecutor = Executors.newSingleThreadExecutor()
 
   private var prepJob: Job? = null
@@ -673,9 +661,7 @@ class CallRecordingEngine(
         }
 
         val fileSize = recordedFile.length()
-        val autoUpload = prefsStore.autoUploadToWebsite
-        val targetUrl = prefsStore.webhookUrl.trim()
-        val authToken = prefsStore.webhookAuthToken.trim()
+        val isOnlineNow = PendingCloudUploadManager.isNetworkAvailable(context)
         val lowSignalDuringCall = initialDirection != CallDirection.MANUAL && peakAmplitude < 120
         val accessEnabled = CallSyncCallAccessibilityService.isEnabled(context)
 
@@ -685,6 +671,8 @@ class CallRecordingEngine(
               "Android অডিও সুরক্ষায় ভয়েস সীমিত হয়েছে — স্পষ্ট রেকর্ডের জন্য হোম স্ক্রিন থেকে 'কল অডিও সহায়ক (Accessibility)' চালু করুন"
             lowSignalDuringCall ->
               "অডিও সিগন্যাল কম ($audioSourceUsedLabel) — কল চলাকালে লাউডস্পিকার চালু রাখুন"
+            !isOnlineNow ->
+              "অফলাইন ভল্টে ব্যাকআপ সম্পন্ন ($audioSourceUsedLabel) — ইন্টারনেট চালু হলেই ওয়েবসাইটে যাবে ✓"
             else ->
               "গোপন ফোন ভল্টে সংরক্ষিত ✓ ($audioSourceUsedLabel + Voice AGC)"
           }
@@ -695,6 +683,8 @@ class CallRecordingEngine(
               "অডিও ব্লক হয়েছে (${durationSec}s) — 'কল অডিও সহায়ক (Accessibility)' চালু করলে স্পষ্ট শোনা যাবে"
             lowSignalDuringCall ->
               "সেভ হয়েছে (${durationSec}s), তবে সিগন্যাল কম ছিল ($audioSourceUsedLabel)"
+            !isOnlineNow ->
+              "অফলাইন ভল্টে ব্যাকআপ হয়েছে (${durationSec}s) — ইন্টারনেট পেলেই ওয়েবসাইটে যাবে ✓"
             else ->
               "স্পষ্ট অডিও সহ গোপন ভল্টে সেভ ও ক্লাউড সিঙ্ক শুরু হয়েছে (${durationSec}s)"
           }
@@ -719,81 +709,26 @@ class CallRecordingEngine(
             ResolvedCallDetails(initialPhone, contactLookup, initialDirection)
           }
 
-        val uid = Firebase.auth.currentUser?.uid
-        if (uid != null) {
-          val initialStatus =
-            if (autoUpload && WebsiteWebhookUploader.isValidHttpUrl(targetUrl)) {
-              UploadStatus.UPLOADING
-            } else {
-              UploadStatus.PENDING
-            }
-          val record =
-            CallRecording(
-              userId = uid,
+        PendingCloudUploadManager.enqueue(
+          context = context,
+          item =
+            PendingCloudUploadItem(
+              targetRecordingId = "rec_${UUID.randomUUID().toString().replace("-", "").take(20)}",
+              signatureKey = "engine|${recordedFile.absolutePath}",
+              localVaultPath = recordedFile.absolutePath,
+              displayFileName = exportedName,
               phoneNumber = resolvedCall.phoneNumber,
               contactName = resolvedCall.contactName,
               callDirection = resolvedCall.direction.name,
               durationSeconds = durationSec,
               fileSizeBytes = fileSize,
-              localFilePath = recordedFile.absolutePath,
-              fileName = exportedName,
               notes = "",
-              uploadStatus = initialStatus.name,
-              webhookEndpoint = targetUrl,
-              httpResponseCode = 0L,
-              serverResponse = initialInfo,
-              uploadedAtEpochMs = 0L,
-              deviceId = DeviceIdentityManager.getDeviceId(context),
-              deviceName = DeviceIdentityManager.getDeviceName(context),
-            )
-          val createResult = repository.createRecordingRecord(uid, record)
-          val recordingId = createResult.getOrNull()
-
-          if (recordingId != null) {
-            repository.syncRecordingAudioChunks(
-              userId = uid,
-              recordingId = recordingId,
-              file = recordedFile,
-            )
-          }
-
-          if (recordingId != null && initialStatus == UploadStatus.UPLOADING) {
-            val outcome =
-              webhookUploader.uploadRecording(
-                file = recordedFile,
-                recording = record,
-                recordingId = recordingId,
-                webhookUrl = targetUrl,
-                authToken = authToken,
-              )
-            val finalStatus =
-              if (outcome.success) UploadStatus.UPLOADED else UploadStatus.FAILED
-            val uploadedAt = if (outcome.success) System.currentTimeMillis() else 0L
-            repository.updateRecordingUploadStatus(
-              userId = uid,
-              recordingId = recordingId,
-              status = finalStatus,
-              endpoint = targetUrl,
-              httpCode = outcome.httpCode,
-              serverResponse = outcome.message,
-              uploadedAtEpochMs = uploadedAt,
-              audioUrl = outcome.blobUrl,
-            )
-            repository.addUploadLog(
-              uid,
-              WebhookLog(
-                userId = uid,
-                recordingId = recordingId,
-                fileName = exportedName,
-                targetUrl = targetUrl,
-                httpStatus = outcome.httpCode.toLong(),
-                success = outcome.success,
-                responseMessage = outcome.message,
-                durationMs = outcome.durationMs,
-              ),
-            )
-          }
-        }
+              tags = emptyList(),
+              audioMimeType = "audio/mp4",
+              serverInfo = initialInfo,
+            ),
+        )
+        PendingCloudUploadManager.flushPendingUploads(context)
       } catch (e: Exception) {
         Log.e(TAG, "Failed saving or uploading recording", e)
       } finally {

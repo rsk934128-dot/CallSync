@@ -139,8 +139,14 @@ class CallSyncCallAccessibilityService : AccessibilityService() {
     var activeInstance: CallSyncCallAccessibilityService? = null
       private set
 
+    fun isBound(): Boolean = activeInstance != null
+
     fun isEnabled(context: Context): Boolean {
       if (activeInstance != null) return true
+      return isEnabledInSettings(context)
+    }
+
+    fun isEnabledInSettings(context: Context): Boolean {
       val expectedComponent =
         ComponentName(context.applicationContext, CallSyncCallAccessibilityService::class.java)
       val enabledServices =

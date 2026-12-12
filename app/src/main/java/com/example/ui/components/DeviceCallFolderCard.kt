@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.Sync
@@ -207,6 +209,46 @@ fun DeviceCallFolderCard(
                 Text("ফোল্ডার বদলান")
               }
             }
+            if (state.pendingBackupCount > 0 || state.isSyncingCloud || !state.isOnline) {
+              Surface(
+                color = SlateCard,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().testTag("offline_backup_queue_banner"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector =
+                      when {
+                        !state.isOnline -> Icons.Rounded.CloudOff
+                        state.isSyncingCloud -> Icons.Rounded.Sync
+                        else -> Icons.Rounded.CloudDone
+                      },
+                    contentDescription = null,
+                    tint = if (!state.isOnline) CyanSecondary else EmeraldBright,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text =
+                      when {
+                        state.isSyncingCloud ->
+                          "ওয়েবসাইটে ব্যাকআপ আপলোড হচ্ছে (${state.pendingBackupCount}টি বাকি)..."
+                        state.pendingBackupCount > 0 && !state.isOnline ->
+                          "অফলাইন ভল্টে ${state.pendingBackupCount}টি নতুন ব্যাকআপ জমা আছে — ইন্টারনেট এলেই ওয়েবসাইটে যাবে"
+                        state.pendingBackupCount > 0 ->
+                          "${state.pendingBackupCount}টি নতুন রেকর্ডিং ওয়েবসাইটে পাঠানোর অপেক্ষায় আছে"
+                        else ->
+                          "অফলাইন মোড চালু — নতুন রেকর্ডিং ভল্টে ব্যাকআপ হয়ে থাকবে"
+                      },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (!state.isOnline) CyanSecondary else EmeraldBright,
+                  )
+                }
+              }
+            }
           }
         }
 
@@ -222,8 +264,8 @@ fun DeviceCallFolderCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
             FolderOptionSwitchRow(
-              title = "কল শেষ হলেই স্বয়ংক্রিয় ইম্পোর্ট",
-              subtitle = "প্রতিটি কল শেষে ফোল্ডার থেকে নতুন রেকর্ডিং গোপন ভল্টে নেবে",
+              title = "নতুন রেকর্ডিং স্বয়ংক্রিয় ব্যাকআপ ও আপলোড",
+              subtitle = "ফোল্ডারে নতুন রেকর্ডিং এলেই অফলাইনে ভল্টে রাখবে ও নেট পেলেই শুধু নতুনগুলো ওয়েবসাইটে পাঠাবে",
               checked = state.autoImport,
               onCheckedChange = onToggleAutoImport,
               testTag = "toggle_auto_import_device_folder",

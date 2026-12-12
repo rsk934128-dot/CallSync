@@ -123,15 +123,31 @@ object OemPermissionHelper {
     launchFirstAvailable(launcher, fallbackCandidates)
   }
 
+  fun launchDeveloperOptions(
+    context: Context,
+    launcher: ActivityResultLauncher<Intent>,
+  ) {
+    val candidates =
+      listOf(
+        Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
+        Intent(Settings.ACTION_SETTINGS),
+      )
+    launchFirstAvailable(launcher, candidates)
+  }
+
+  fun isOplusColorOsDevice(): Boolean {
+    val mfg = Build.MANUFACTURER.orEmpty().lowercase()
+    return mfg.contains("oppo") || mfg.contains("realme") || mfg.contains("oneplus")
+  }
+
+  fun isXiaomiDevice(): Boolean {
+    val mfg = Build.MANUFACTURER.orEmpty().lowercase()
+    return mfg.contains("xiaomi") || mfg.contains("redmi") || mfg.contains("poco")
+  }
+
   fun isColorOsOrOemRestrictedDevice(): Boolean {
     val mfg = Build.MANUFACTURER.orEmpty().lowercase()
-    return mfg.contains("oppo") ||
-      mfg.contains("realme") ||
-      mfg.contains("oneplus") ||
-      mfg.contains("xiaomi") ||
-      mfg.contains("redmi") ||
-      mfg.contains("poco") ||
-      mfg.contains("vivo")
+    return isOplusColorOsDevice() || isXiaomiDevice() || mfg.contains("vivo")
   }
 
   fun deviceManufacturerLabel(): String =

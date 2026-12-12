@@ -1086,6 +1086,41 @@ mark.search-hl {
   gap: 6px;
 }
 
+.device-pill-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.presence-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.presence-pill.online {
+  background: var(--emerald-soft);
+  color: var(--emerald-bright);
+  border-color: rgba(16, 185, 129, 0.4);
+}
+
+.presence-pill.recent {
+  background: var(--cyan-soft);
+  color: var(--cyan);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.presence-pill.offline {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-muted);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
 .device-filter-bar {
   display: flex;
   flex-wrap: wrap;

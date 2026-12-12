@@ -354,12 +354,24 @@ test("Multi-device registry CRUD, rename, heartbeat update, and cross-user isola
     })
   );
 
-  // Heartbeat / autoRecordEnabled update
+  // Heartbeat / autoRecordEnabled / per-device folder sync update
   await assertSucceeds(
     devRef.update({
       autoRecordEnabled: false,
+      folderLabel: "Music/Recordings",
+      remoteSyncNonce: 1765400001234,
+      remoteSyncStatus: "৩টি ব্যাকআপ অপেক্ষমাণ",
+      pendingBackupCount: 3,
       lastSeenAt: new Date(Date.now() - 1000),
       updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject negative pendingBackupCount or remoteSyncNonce
+  await assertFails(
+    devRef.update({
+      pendingBackupCount: -1,
+      updatedAt: new Date(Date.now() - 800),
     })
   );
 

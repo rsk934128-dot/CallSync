@@ -81,6 +81,10 @@ service cloud.firestore {
              data.platform in ['ANDROID', 'WEB'] &&
              data.autoRecordEnabled is bool &&
              data.active is bool &&
+             (!('folderLabel' in data) || (data.folderLabel is string && data.folderLabel.size() <= 160)) &&
+             (!('remoteSyncNonce' in data) || (data.remoteSyncNonce is int && data.remoteSyncNonce >= 0)) &&
+             (!('remoteSyncStatus' in data) || (data.remoteSyncStatus is string && data.remoteSyncStatus.size() <= 200)) &&
+             (!('pendingBackupCount' in data) || (data.pendingBackupCount is int && data.pendingBackupCount >= 0 && data.pendingBackupCount <= 100000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.lastSeenAt is timestamp && data.lastSeenAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -181,7 +185,7 @@ service cloud.firestore {
                          isValidId(deviceId) &&
                          incoming().deviceId == deviceId &&
                          incoming().keys().hasAll(['userId', 'deviceId', 'deviceName', 'deviceModel', 'osVersion', 'platform', 'autoRecordEnabled', 'active', 'createdAt', 'lastSeenAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'deviceId', 'deviceName', 'deviceModel', 'osVersion', 'platform', 'autoRecordEnabled', 'active', 'createdAt', 'lastSeenAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'deviceId', 'deviceName', 'deviceModel', 'osVersion', 'platform', 'autoRecordEnabled', 'active', 'folderLabel', 'remoteSyncNonce', 'remoteSyncStatus', 'pendingBackupCount', 'createdAt', 'lastSeenAt', 'updatedAt']) &&
                          isValidRegisteredDevice(incoming(), userId);
 
         allow update: if isOwner(userId) &&
@@ -190,11 +194,12 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().deviceId == existing().deviceId &&
                          incoming().createdAt == existing().createdAt &&
-                         (
-                           incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'updatedAt']) ||
-                           incoming().diff(existing()).affectedKeys().hasOnly(['deviceModel', 'osVersion', 'platform', 'autoRecordEnabled', 'active', 'lastSeenAt', 'updatedAt']) ||
-                           incoming().diff(existing()).affectedKeys().hasOnly(['deviceName', 'deviceModel', 'osVersion', 'platform', 'autoRecordEnabled', 'active', 'lastSeenAt', 'updatedAt'])
-                         );
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'deviceName', 'deviceModel', 'osVersion', 'platform',
+                           'autoRecordEnabled', 'active', 'folderLabel',
+                           'remoteSyncNonce', 'remoteSyncStatus', 'pendingBackupCount',
+                           'lastSeenAt', 'updatedAt'
+                         ]);
 
         allow delete: if isOwner(userId) && isValidId(deviceId);
       }

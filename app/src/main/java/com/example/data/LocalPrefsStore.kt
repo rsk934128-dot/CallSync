@@ -4,13 +4,15 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
 import com.example.model.AudioQuality
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 
 class LocalPrefsStore(context: Context) {
+  private val appCtx = context.applicationContext
   private val prefs: SharedPreferences =
-    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
   var autoRecordCalls: Boolean
     get() = prefs.getBoolean(KEY_AUTO_RECORD, true)
@@ -155,14 +157,61 @@ class LocalPrefsStore(context: Context) {
     set(value) = prefs.edit().putLong(KEY_LAST_REMOTE_SYNC_NONCE, value).apply()
 
   fun isDeviceFileImported(signatureKey: String): Boolean {
-    val existing = prefs.getStringSet(KEY_IMPORTED_DEVICE_FILE_KEYS, emptySet()).orEmpty()
-    return existing.contains(signatureKey)
+    return loadImportedSignatureSet().contains(signatureKey)
   }
 
   fun markDeviceFileImported(signatureKey: String) {
-    val existing = prefs.getStringSet(KEY_IMPORTED_DEVICE_FILE_KEYS, emptySet()).orEmpty()
-    val updated = (existing + signatureKey).toList().takeLast(1500).toSet()
-    prefs.edit().putStringSet(KEY_IMPORTED_DEVICE_FILE_KEYS, updated).apply()
+    if (signatureKey.isBlank()) return
+    synchronized(signatureLock) {
+      val ordered = LinkedHashSet(loadImportedSignatureSet())
+      if (!ordered.add(signatureKey)) return
+      val trimmed =
+        if (ordered.size > MAX_IMPORTED_SIGNATURES) {
+          ordered.toList().takeLast(MAX_IMPORTED_SIGNATURES)
+        } else {
+          ordered.toList()
+        }
+      saveImportedSignatureSet(trimmed)
+    }
+  }
+
+  private fun loadImportedSignatureSet(): Set<String> {
+    synchronized(signatureLock) {
+      cachedSignatures?.let { return it }
+      val legacySet = prefs.getStringSet(KEY_IMPORTED_DEVICE_FILE_KEYS, emptySet()).orEmpty()
+      val sigFile = File(appCtx.filesDir, IMPORTED_SIGS_FILE)
+      val fromFile =
+        if (sigFile.exists()) {
+          try {
+            sigFile.readLines(StandardCharsets.UTF_8).filter { it.isNotBlank() }
+          } catch (_: Exception) {
+            emptyList()
+          }
+        } else {
+          emptyList()
+        }
+      val merged = LinkedHashSet<String>(legacySet.size + fromFile.size)
+      merged.addAll(legacySet)
+      merged.addAll(fromFile)
+      if (legacySet.isNotEmpty() && !sigFile.exists()) {
+        saveImportedSignatureSet(merged.toList())
+      }
+      cachedSignatures = merged
+      return merged
+    }
+  }
+
+  private fun saveImportedSignatureSet(list: List<String>) {
+    try {
+      val sigFile = File(appCtx.filesDir, IMPORTED_SIGS_FILE)
+      val tmpFile = File(appCtx.filesDir, "$IMPORTED_SIGS_FILE.tmp")
+      tmpFile.writeText(list.joinToString("\n"), StandardCharsets.UTF_8)
+      if (!tmpFile.renameTo(sigFile)) {
+        sigFile.writeText(list.joinToString("\n"), StandardCharsets.UTF_8)
+        tmpFile.delete()
+      }
+      cachedSignatures = LinkedHashSet(list)
+    } catch (_: Exception) {}
   }
 
   fun hasAppLockPin(): Boolean =
@@ -247,5 +296,9 @@ class LocalPrefsStore(context: Context) {
     private const val KEY_PREFER_DEVICE_RECORDER = "callsync_prefer_device_recorder"
     private const val KEY_IMPORTED_DEVICE_FILE_KEYS = "callsync_imported_device_file_keys"
     private const val KEY_LAST_REMOTE_SYNC_NONCE = "callsync_last_remote_sync_nonce"
+    private const val IMPORTED_SIGS_FILE = ".callsync_imported_sigs.txt"
+    private const val MAX_IMPORTED_SIGNATURES = 5000
+    private val signatureLock = Any()
+    @Volatile private var cachedSignatures: Set<String>? = null
   }
 }

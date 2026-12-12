@@ -59,6 +59,7 @@ fun PermissionSetupGuideDialog(
   onOpenShizukuApp: () -> Unit = {},
   onRequestShizukuPermission: () -> Unit = {},
   onProvisionViaShizuku: () -> Unit = {},
+  onOpenDeveloperOptions: () -> Unit = {},
   onOpenAppInfoForRestrictedSettings: () -> Unit,
   onOpenAccessibilitySettings: () -> Unit,
   onOpenAutoLaunchSettings: () -> Unit,
@@ -196,6 +197,50 @@ fun PermissionSetupGuideDialog(
                       else "Shizuku ইনস্টল / খুলুন",
                     fontWeight = FontWeight.SemiBold,
                   )
+                }
+              }
+            }
+
+            if (!hasAccessibilityService && !shizukuState.lastDiagnosticMessage.isNullOrBlank()) {
+              Surface(
+                color = AmberContainer.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(10.dp),
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .border(1.dp, AmberWarning.copy(alpha = 0.6f), RoundedCornerShape(10.dp)),
+              ) {
+                Column(
+                  modifier = Modifier.padding(10.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    text = shizukuState.lastDiagnosticMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  if (shizukuState.showDeveloperOptionsShortcut || OemPermissionHelper.isColorOsOrOemRestrictedDevice()) {
+                    OutlinedButton(
+                      onClick = onOpenDeveloperOptions,
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .minimumInteractiveComponentSize()
+                          .testTag("guide_open_developer_options_button"),
+                      shape = RoundedCornerShape(10.dp),
+                    ) {
+                      Text(
+                        text =
+                          when {
+                            OemPermissionHelper.isOplusColorOsDevice() ->
+                              "Developer Options খুলুন (Disable permission monitoring)"
+                            OemPermissionHelper.isXiaomiDevice() ->
+                              "Developer Options খুলুন (USB debugging Security)"
+                            else -> "Developer Options খুলুন"
+                          },
+                        color = AmberWarning,
+                        fontWeight = FontWeight.SemiBold,
+                      )
+                    }
+                  }
                 }
               }
             }

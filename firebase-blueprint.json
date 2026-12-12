@@ -100,6 +100,10 @@
         "platform": { "type": "string", "enum": ["ANDROID", "WEB"], "description": "Client platform type." },
         "autoRecordEnabled": { "type": "boolean", "description": "Whether auto-recording is enabled on this device." },
         "active": { "type": "boolean", "description": "Whether the device session is active." },
+        "folderLabel": { "type": "string", "description": "Connected local recordings folder label on this device." },
+        "remoteSyncNonce": { "type": "integer", "description": "Per-device remote folder sync request nonce." },
+        "remoteSyncStatus": { "type": "string", "description": "Latest per-device folder sync/backup status message." },
+        "pendingBackupCount": { "type": "integer", "description": "Number of offline backups queued on this device awaiting upload." },
         "createdAt": { "type": "string", "format": "date-time", "description": "First registration timestamp (FieldValue.serverTimestamp())." },
         "lastSeenAt": { "type": "string", "format": "date-time", "description": "Last heartbeat timestamp (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp (FieldValue.serverTimestamp())." }

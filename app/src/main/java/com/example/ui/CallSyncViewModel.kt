@@ -27,6 +27,7 @@ import com.example.recording.DeviceCallFolderImporter
 import com.example.recording.DeviceIdentityManager
 import com.example.recording.HiddenVaultStorage
 import com.example.recording.LiveRecorderState
+import com.example.recording.PendingCloudUploadManager
 import com.example.recording.PlaybackState
 import com.example.recording.RecorderStateHolder
 import com.example.ui.security.AppLockController
@@ -62,6 +63,9 @@ data class DeviceFolderUiState(
   val moveAndHideOriginal: Boolean = false,
   val preferSystemRecorderOverMic: Boolean = false,
   val isScanning: Boolean = false,
+  val pendingBackupCount: Int = 0,
+  val isSyncingCloud: Boolean = false,
+  val isOnline: Boolean = true,
 ) {
   val isConnected: Boolean
     get() = folderUri.isNotBlank()
@@ -125,7 +129,6 @@ class CallSyncViewModel(
       .observeUserConfig(currentUserId)
       .onEach { cfg ->
         if (cfg != null) {
-          prefsStore.autoRecordCalls = cfg.autoRecordCalls
           prefsStore.autoUploadToWebsite = cfg.autoUploadToWebsite
           prefsStore.webhookUrl = cfg.webhookUrl
           prefsStore.webhookAuthToken = cfg.webhookAuthToken
@@ -201,8 +204,19 @@ class CallSyncViewModel(
       .observeDevices(currentUserId)
       .onEach { list ->
         val mine = list.firstOrNull { it.deviceId == currentDeviceId }
-        if (mine != null && mine.deviceName.isNotBlank()) {
-          DeviceIdentityManager.saveDeviceAlias(appContext, mine.deviceName)
+        if (mine != null) {
+          if (mine.deviceName.isNotBlank()) {
+            DeviceIdentityManager.saveDeviceAlias(appContext, mine.deviceName)
+          }
+          if (prefsStore.autoRecordCalls != mine.autoRecordEnabled) {
+            prefsStore.autoRecordCalls = mine.autoRecordEnabled
+          }
+          if (mine.remoteSyncNonce > 0L) {
+            DeviceCallFolderImporter.handleRemoteSyncRequestIfNeeded(
+              appContext,
+              mine.remoteSyncNonce,
+            )
+          }
         }
       }
       .map<List<RegisteredDevice>, UiState<List<RegisteredDevice>>> { UiState.Success(it) }
@@ -224,11 +238,60 @@ class CallSyncViewModel(
 
   init {
     viewModelScope.launch {
+      PendingCloudUploadManager.pendingCountFlow.collect { pending ->
+        _deviceFolderState.update { it.copy(pendingBackupCount = pending) }
+      }
+    }
+    viewModelScope.launch {
+      PendingCloudUploadManager.isFlushingFlow.collect { flushing ->
+        _deviceFolderState.update { it.copy(isSyncingCloud = flushing) }
+      }
+    }
+    viewModelScope.launch {
+      PendingCloudUploadManager.isOnlineFlow.collect { online ->
+        _deviceFolderState.update { it.copy(isOnline = online) }
+      }
+    }
+    viewModelScope.launch {
+      PendingCloudUploadManager.refreshState(appContext)
       repository.ensureDefaultConfig(currentUserId, userEmail, userDisplayName)
       registerCurrentDeviceHeartbeat()
       if (prefsStore.deviceCallFolderUri.isNotBlank()) {
         DeviceCallFolderImporter.publishConnectedFolderState(appContext)
+        if (prefsStore.autoImportDeviceCallFolder) {
+          DeviceCallFolderImporter.importNewRecordings(
+            context = appContext,
+            maxFiles = 25,
+            onlyModifiedWithinMs = null,
+            refreshNoMedia = false,
+          )
+        }
       }
+      if (PendingCloudUploadManager.hasPendingItems(appContext) &&
+        PendingCloudUploadManager.isNetworkAvailable(appContext)
+      ) {
+        PendingCloudUploadManager.flushPendingUploads(appContext)
+      }
+    }
+  }
+
+  fun onForegroundResumed() {
+    viewModelScope.launch {
+      PendingCloudUploadManager.refreshState(appContext)
+      if (prefsStore.deviceCallFolderUri.isNotBlank() && prefsStore.autoImportDeviceCallFolder) {
+        DeviceCallFolderImporter.importNewRecordings(
+          context = appContext,
+          maxFiles = 25,
+          onlyModifiedWithinMs = null,
+          refreshNoMedia = false,
+        )
+      }
+      if (PendingCloudUploadManager.hasPendingItems(appContext) &&
+        PendingCloudUploadManager.isNetworkAvailable(appContext)
+      ) {
+        PendingCloudUploadManager.flushPendingUploads(appContext)
+      }
+      registerCurrentDeviceHeartbeat()
     }
   }
 
@@ -241,6 +304,8 @@ class CallSyncViewModel(
         deviceModel = DeviceIdentityManager.getDeviceModel(),
         osVersion = DeviceIdentityManager.getOsVersionLabel(),
         autoRecordEnabled = autoRecordOverride ?: prefsStore.autoRecordCalls,
+        folderLabel = prefsStore.deviceCallFolderLabel,
+        pendingBackupCount = PendingCloudUploadManager.pendingCountFlow.value.toLong(),
       )
     result.getOrNull()?.let { authoritativeName ->
       if (authoritativeName.isNotBlank()) {
@@ -255,6 +320,7 @@ class CallSyncViewModel(
         rec.id.isNotBlank() &&
           rec.audioChunkCount == 0L &&
           rec.audioUrl.isBlank() &&
+          !PendingCloudUploadManager.isRecordingQueued(rec.id) &&
           !autoSyncedAttemptIds.contains(rec.id)
       }
     if (candidates.isEmpty()) return
@@ -605,15 +671,46 @@ class CallSyncViewModel(
     }
   }
 
+  fun toggleDeviceAutoRecord(deviceId: String, enabled: Boolean) {
+    viewModelScope.launch {
+      if (deviceId == currentDeviceId) {
+        prefsStore.autoRecordCalls = enabled
+      }
+      val result = repository.toggleDeviceAutoRecord(currentUserId, deviceId, enabled)
+      _actionMessage.value =
+        if (result.isSuccess) {
+          if (enabled) "উক্ত ডিভাইসে অটো-রেকর্ড চালু করা হয়েছে ✓"
+          else "উক্ত ডিভাইসে অটো-রেকর্ড বন্ধ করা হয়েছে"
+        } else {
+          result.exceptionOrNull()?.localizedMessage ?: "ডিভাইস সেটিংস আপডেট করা যায়নি"
+        }
+    }
+  }
+
+  fun triggerRemoteDeviceSync(deviceId: String) {
+    viewModelScope.launch {
+      if (deviceId == currentDeviceId) {
+        syncDeviceCallFolderNow()
+        return@launch
+      }
+      val result = repository.triggerRemoteDeviceSync(currentUserId, deviceId)
+      _actionMessage.value =
+        if (result.isSuccess) "উক্ত ফোনে রিমোট ফোল্ডার সিঙ্ক অনুরোধ পাঠানো হয়েছে ✓"
+        else result.exceptionOrNull()?.localizedMessage ?: "সিঙ্ক অনুরোধ পাঠানো যায়নি"
+    }
+  }
+
   fun toggleAutoRecordQuick(enabled: Boolean) {
-    val current = (userConfigState.value as? UiState.Success)?.data
-    saveWebhookSettings(
-      webhookUrl = current?.webhookUrl ?: prefsStore.webhookUrl,
-      authToken = current?.webhookAuthToken ?: prefsStore.webhookAuthToken,
-      autoRecordCalls = enabled,
-      autoUploadToWebsite = current?.autoUploadToWebsite ?: prefsStore.autoUploadToWebsite,
-      audioQuality = AudioQuality.safeValueOf(current?.audioQuality ?: prefsStore.audioQuality.name),
-    )
+    prefsStore.autoRecordCalls = enabled
+    viewModelScope.launch {
+      val result = repository.toggleDeviceAutoRecord(currentUserId, currentDeviceId, enabled)
+      if (result.isFailure) {
+        registerCurrentDeviceHeartbeat(autoRecordOverride = enabled)
+      }
+      _actionMessage.value =
+        if (enabled) "এই ফোনে অটো-রেকর্ড চালু করা হয়েছে ✓"
+        else "এই ফোনে অটো-রেকর্ড বন্ধ করা হয়েছে"
+    }
   }
 
   fun toggleAutoSpeakerDuringCall(enabled: Boolean) {
@@ -805,6 +902,10 @@ class CallSyncViewModel(
   fun toggleAutoImportDeviceFolder(enabled: Boolean) {
     prefsStore.autoImportDeviceCallFolder = enabled
     _deviceFolderState.update { it.copy(autoImport = enabled) }
+    if (enabled && prefsStore.deviceCallFolderUri.isNotBlank()) {
+      CallMonitorService.start(appContext)
+      syncDeviceCallFolderNow()
+    }
   }
 
   fun toggleHideDeviceCallFolderNomedia(enabled: Boolean) {
@@ -865,6 +966,8 @@ class CallSyncViewModel(
         userId = currentUserId,
         folderLabel = "",
         status = "ফোল্ডার সংযোগ বিচ্ছিন্ন করা হয়েছে",
+        deviceId = currentDeviceId,
+        pendingBackupCount = PendingCloudUploadManager.pendingCountFlow.value.toLong(),
       )
     }
     _actionMessage.value = "ডিভাইস কল ফোল্ডার সংযোগ বিচ্ছিন্ন করা হয়েছে"

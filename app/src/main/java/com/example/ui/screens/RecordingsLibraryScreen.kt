@@ -150,6 +150,8 @@ fun RecordingsLibraryScreen(
   uploadingIds: Set<String>,
   devices: List<RegisteredDevice> = emptyList(),
   currentDeviceId: String = "",
+  requestedDeviceFilter: String? = null,
+  onConsumeRequestedDeviceFilter: () -> Unit = {},
   onTogglePlay: (CallRecording) -> Unit,
   onSeekAudio: (Int) -> Unit,
   onToggleSpeechBoost: () -> Unit = {},
@@ -165,6 +167,13 @@ fun RecordingsLibraryScreen(
   var selectedFilter by remember { mutableStateOf(RecordingFilter.ALL) }
   var selectedTagFilter by remember { mutableStateOf<String?>(null) }
   var selectedDeviceFilter by remember { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(requestedDeviceFilter) {
+    if (!requestedDeviceFilter.isNullOrBlank()) {
+      selectedDeviceFilter = requestedDeviceFilter
+      onConsumeRequestedDeviceFilter()
+    }
+  }
   var selectedIds by remember { mutableStateOf(setOf<String>()) }
   var pendingExportPayload by remember { mutableStateOf<String?>(null) }
   var showBatchTagDialog by remember { mutableStateOf(false) }
@@ -243,8 +252,14 @@ fun RecordingsLibraryScreen(
           devices.associateBy { it.deviceId }
         }
       val deviceCounts =
-        remember(allRecordings, deviceLookup, currentDeviceId) {
+        remember(allRecordings, deviceLookup, devices, currentDeviceId) {
           val counts = linkedMapOf<String, Pair<String, Int>>()
+          devices
+            .filter { it.platform.equals("ANDROID", ignoreCase = true) && it.deviceId.isNotBlank() }
+            .forEach { dev ->
+              val label = dev.deviceName.ifBlank { dev.deviceModel.ifBlank { "ফোন" } }
+              counts[dev.deviceId] = label to 0
+            }
           allRecordings.forEach { rec ->
             val devId = rec.deviceId.trim()
             if (devId.isNotEmpty()) {
